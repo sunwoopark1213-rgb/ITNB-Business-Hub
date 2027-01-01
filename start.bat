@@ -4,6 +4,6 @@ if not exist .venv\Scripts\python.exe python -m venv .venv
 if errorlevel 1 goto failed
 .venv\Scripts\python.exe -m pip install --disable-pip-version-check -r requirements.txt
 if errorlevel 1 goto failed
-.venv\Scripts\python.exe hub.py
+.venv\Scripts\python.exe app.py
 :failed
 pause

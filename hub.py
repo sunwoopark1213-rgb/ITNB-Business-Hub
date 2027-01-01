@@ -1,7 +1,5 @@
 """Loopback-only, in-memory document text extractor for trusted local files."""
-import json
-import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
@@ -12,8 +10,6 @@ from pypdf import PdfReader
 
 ROOT = Path(__file__).parent
 LIMIT = 12 * 1024 * 1024
-ASSETS = {"/": ("index.html", "text/html"), "/hub.css": ("hub.css", "text/css"),
-          "/hub.js": ("hub.js", "text/javascript")}
 
 
 def lines(stream, kind):
@@ -62,49 +58,3 @@ def extract(data, kind):
             break
     text = " ".join(parts)
     return {"body": text[:200000], "partial": len(text) > 200000}
-
-
-class Handler(BaseHTTPRequestHandler):
-    def valid_host(self):
-        return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
-
-    def send(self, data, mime):
-        self.send_response(200)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("X-Frame-Options", "DENY")
-        self.end_headers()
-        self.wfile.write(data)
-
-    def do_GET(self):
-        if not self.valid_host() or self.path not in ASSETS:
-            return self.send_error(404)
-        name, mime = ASSETS[self.path]
-        data = (ROOT / name).read_bytes()
-        if name == "index.html":
-            data = data.replace(b'lang="ko"', b'lang="ko" data-parser="on"')
-            data = data.replace(b"connect-src 'none'", b"connect-src 'self'")
-        self.send(data, mime)
-
-    def do_POST(self):
-        if not self.valid_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]:
-            return self.send_error(403)
-        if self.path not in ("/read/pdf", "/read/docx", "/read/xlsx"):
-            return self.send_error(404)
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= LIMIT:
-                return self.send_error(413)
-            result = extract(self.rfile.read(length), self.path.split("/")[-1])
-        except Exception:
-            return self.send_error(422)
-        self.send(json.dumps(result, ensure_ascii=False).encode(), "application/json")
-
-
-if __name__ == "__main__":
-    with ThreadingHTTPServer(("127.0.0.1", 8765), Handler) as server:
-        url = "http://127.0.0.1:8765/"
-        print(url, "Ctrl+C to stop")
-        webbrowser.open(url)
-        server.serve_forever()

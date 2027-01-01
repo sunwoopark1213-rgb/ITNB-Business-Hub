@@ -1,5 +1,4 @@
-from http.server import ThreadingHTTPServer
-from hub import Handler
+from werkzeug.serving import make_server
 from openpyxl import Workbook
 from docx import Document
 from reportlab.pdfgen.canvas import Canvas
@@ -9,13 +8,20 @@ import tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-with sync_playwright() as pw, tempfile.TemporaryDirectory() as root:
+with sync_playwright() as pw, tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as tempdb:
     browser = pw.chromium.launch(executable_path=os.getenv("CHROME"))
     page = browser.new_page()
     page.set_default_timeout(3000)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    os.environ.update(HUB_DEMO="1", HUB_HOME=tempdb)
+    import app
+
+    app.init()
+    server = make_server("127.0.0.1", 0, app.app, threaded=True)
     Thread(target=server.serve_forever, daemon=True).start()
     page.goto(f"http://127.0.0.1:{server.server_port}/")
+    page.click("button")
+    page.wait_for_selector("nav")
+    page.goto(f"http://127.0.0.1:{server.server_port}/search")
     count = page.locator("details").count
     assert count() == 5
     page.get_by_text("R760", exact=True).click()
@@ -38,14 +44,19 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as root:
     pdf.save()
     (folder / ".env").touch()
     page.set_input_files("#folder", root)
-    page.wait_for_selector("details")
+    page.get_by_text("내 폴더", exact=False).first.wait_for()
     assert count() == 5
     assert "읽기 실패 1건" in page.inner_text("#status")
     for term in ("한글모델760", "서버검수123", "pdf987"):
         page.fill("#query", term)
         assert count() == 1
     page.fill("#query", "")
-    assert page.request.post(f"http://127.0.0.1:{server.server_port}/read/pdf", data="test").status == 403
+    assert (
+        page.request.post(
+            f"http://127.0.0.1:{server.server_port}/read/pdf", data="test"
+        ).status
+        == 403
+    )
     page.select_option("#project", "고객 / 사업")
     page.fill("#query", "고객 납품")
     assert count() == 1
