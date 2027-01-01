@@ -26,6 +26,26 @@ with tempfile.TemporaryDirectory() as tmp:
         t.click("#stop")
         t.reload()
         assert not t.locator("#guide").is_visible()
+        # Distinct arcs and exact stage filters, including empty stages.
+        angles = t.locator(".ring circle[transform]").evaluate_all(
+            "els => els.map(el => el.transform.baseVal[0].angle)"
+        )
+        assert [round(x) for x in angles] == [-90, 30, 150]
+        for phase, count in [("견적", 1), ("수주", 1), ("납품", 1), ("보류", 0)]:
+            t.click(f'.legend a:has-text("{phase}")')
+            assert t.locator("tbody mark[data-state]").count() == count
+            assert t.locator(f'tbody mark[data-state="{phase}"]').count() == count
+            t.goto(url)
+        t.set_viewport_size(dict(width=390, height=844))
+        t.click("#all-menu")
+        assert t.get_attribute("#all-menu", "aria-expanded") == "true"
+        t.click('nav a:text-is("거래 원장")')
+        assert t.locator("td[data-label=단가]").first.is_visible()
+        assert t.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        t.click("#all-menu")
+        t.keyboard.press("Escape")
+        assert t.get_attribute("#all-menu", "aria-expanded") == "false"
+        t.set_viewport_size(dict(width=1280, height=820))
         t.click("nav a:text-is('프로젝트')")
         t.click("table a")
         t.click("#project a:has-text('견적')")

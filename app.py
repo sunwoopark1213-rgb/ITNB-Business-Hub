@@ -720,6 +720,11 @@ def portal():
         totals.append((p, sale, cost, sale - cost - extras, extras))
     q = request.args.get("q", "").strip().casefold()
     listing = rows.get(page, [])
+    phase_filter = request.args.get("phase") if page == "프로젝트" else None
+    if phase_filter in schema["프로젝트"]["단계"]:
+        listing = [r for r in listing if r["단계"] == phase_filter]
+    else:
+        phase_filter = None
     if pid:
         listing = [x for x in listing if x.get("사업") == pid]
     if q:
@@ -742,6 +747,7 @@ def portal():
     size = request.args.get("size", 50, type=int)
     if size not in (20, 50, 100):
         size = 50
+    matched = len(listing)
     pages = max(1, (len(listing) + size - 1) // size)
     number = min(pages, max(1, request.args.get("n", 1, type=int)))
     listing = listing[(number - 1) * size : number * size]
@@ -764,6 +770,8 @@ def portal():
         page=page,
         rows=rows,
         listing=listing,
+        matched=matched,
+        phase_filter=phase_filter,
         number=number,
         pages=pages,
         size=size,

@@ -5,11 +5,11 @@
 <label>{{label}}<input name="day" type="date" required min="{{minimum}}" max="{{today}}" value="{{today}}"></label>
 {% endmacro %}
 {% if page=='홈' and not project %}
-<section class="startbox">
+<section class="startbox launch">
 {% if demo and g.sales and g.ledger %}
 <small>처음이라면 여기서 시작하세요</small>
 <h2>견적부터 입금까지 직접 해보기</h2>
-<p>연습용 고객사와 견적이 자동으로 만들어집니다. 금액을 확인하고 화면에 표시되는 다음 버튼을 눌러 보세요.</p>
+<p>가상 견적이 준비돼 있어요. 서버 2대를 납품하고 잔금까지 받아 보세요.</p>
 <div class="tools">{{practice()}}{% for r in rows['프로젝트']|selectattr('실습') %}{% if loop.first %}<a href="{{link('홈',r.id)}}">최근 실습 이어서 하기</a>{% endif %}{% endfor %}</div>
 {% else %}
 <small>업무 시작</small>

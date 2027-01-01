@@ -36,11 +36,18 @@
 {% for phase in ['영업','견적','수주','납품','완료','보류'] %}<span class="{{'selected' if phase==project.단계}}">{{phase}}</span>{% endfor %}</div>
 <p>담당 {{project.담당계정}}　·　예정일 {{project.예정일}}</p><a href="{{url_for('portal',page='프로젝트',q=project.사업명)}}">진행 단계 수정 →</a></section>
 {% else %}
-<div class="split"><section><h2>사업 단계별 현황</h2>
-{% for phase in ['영업','견적','수주','납품','완료','보류'] %}{% set count=rows['프로젝트']|selectattr('단계','eq',phase)|list|length %}
-<a class="stage" href="{{url_for('portal',page='프로젝트',q=phase)}}"><span>{{phase}}</span><progress max="{{[1,rows['프로젝트']|length]|max}}" value="{{count}}"></progress>{{count}}건</a>{% endfor %}</section>
-<section><h2>다음 영업 활동</h2>
-{% for x in rows['영업 기회']|sort(attribute='예정일') if x.상태 in ['검토','제안'] %}<a class="row" href="{{link('영업 기회',x.사업)}}"><span>{{x.제안명}} · {{x.다음활동}}<small class="sub">{{opts.project[x.사업]}}</small></span><mark>{{x.예정일}}</mark></a>{% else %}<a href="{{link('영업 기회')}}">활동 등록하기 →</a>{% endfor %}</section></div>
+<div class="split overview"><section>
+{% if g.ledger %}
+<h2>수금 현황 <a href="{{link('거래 원장')}}">거래 원장 →</a></h2>
+<p>전체 납품 건 · 부가세 포함</p>
+{% for label,amount in [('아직 청구하지 않은 금액',shipments|sum(attribute='unbilled')),('청구 후 미수금',shipments|sum(attribute='open')),('입금 완료 금액',shipments|sum(attribute='gross')-shipments|sum(attribute='left'))] %}
+<div class="row"><span>{{label}}</span><b>{{money(amount)}}</b></div>{% endfor %}
+{% else %}
+<h2>최근 등록 장비 <a href="{{link('장비')}}">전체 보기 →</a></h2>
+{% for x in (rows['장비']|rejectattr('교체완료')|list)[:4] %}<a class="row" href="{{link('장비',x.사업)}}"><span>{{x['모델·규격']}}<small class="sub">{{opts.project[x.사업]}}</small></span>{{x.시리얼}}</a>{% else %}<a href="{{link('장비')}}">장비 보기 →</a>{% endfor %}
+{% endif %}</section>
+<section><h2>다음 영업 활동 <a href="{{link('영업 기회')}}">전체 보기 →</a></h2>
+{% for x in (rows['영업 기회']|selectattr('상태','in',['검토','제안'])|sort(attribute='예정일'))[:4] %}<a class="row" href="{{link('영업 기회',x.사업)}}"><span>{{x.제안명}} · {{x.다음활동}}<small class="sub">{{opts.project[x.사업]}}</small></span><mark>{{x.예정일}}</mark></a>{% else %}<a href="{{link('영업 기회')}}">활동 등록하기 →</a>{% endfor %}</section></div>
 {% endif %}{% endif %}
 {% if g.ledger and page in ['경영 현황','거래 원장','홈'] %}
 <section><small>ACTUALS　 /　 {{month or '누적'}}</small><h2>등록 실적 · 부가세 제외</h2>

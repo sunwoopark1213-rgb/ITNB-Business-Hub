@@ -17,7 +17,7 @@ header {
 }
 header b {
   letter-spacing: -1px;
-  color: #1752c2;
+  color: #076c68;
   font-size: 21px;
   margin-right: 6px;
 }
@@ -72,7 +72,7 @@ summary {
 }
 button:hover,
 select:hover {
-  border-color: #2189de;
+  border-color: #0b8077;
 }
 #examples {
   margin-top: 14px;
@@ -98,7 +98,7 @@ strong {
   font-size: 17px;
 }
 #choose {
-  background: #1659cc;
+  background: #076c68;
   color: white;
 }
 p {

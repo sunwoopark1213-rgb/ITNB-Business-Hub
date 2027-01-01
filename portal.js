@@ -335,3 +335,21 @@ if (deliveryPreview) {
   delivery.addEventListener("input", previewDelivery);
   previewDelivery();
 }
+
+const allMenu = $("#all-menu");
+function expandMenu(open) {
+  allMenu.setAttribute("aria-expanded", String(open));
+  allMenu.textContent = open ? "메뉴 닫기 −" : "전체 메뉴 ＋";
+  if (!open) {
+    const nav = $("#menu"), active = nav.querySelector("[aria-current]");
+    if (active) nav.scrollLeft = active.offsetLeft - nav.offsetLeft - 10;
+  }
+}
+allMenu.onclick = () => expandMenu(allMenu.getAttribute("aria-expanded") !== "true");
+$("#tour").addEventListener("click", () => expandMenu(false));
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && allMenu.getAttribute("aria-expanded") === "true") {
+    expandMenu(false);
+    allMenu.focus();
+  }
+});
