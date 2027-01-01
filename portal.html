@@ -54,10 +54,10 @@
 {% if page!='홈' or project %}{% include "workflow.html" %}{% endif %}
 {% if page!='견적' %}{% include 'panels.html' %}{% endif %}
 {% if page=='경영 현황' or (page=='견적' and pid) %}
-<section><h2>견적 기준 예상 손익</h2><p>부가세와 부대비용을 제외한 예상 금액입니다. 실제 매출과 구분해 주세요.</p>
+<section><h2>견적 기준 예상 손익</h2><p>부가세 제외 · 예상 이익은 판매액에서 매입액과 추가 비용을 뺀 금액입니다. 실제 비용은 거래 원장에 따로 등록하세요.</p>
 {% set sums=totals|selectattr('0.id','eq',pid)|list if pid else totals %}
-<div class="cards">{% for label,i in [('판매',1),('매입',2),('예상 이익',3)] %}<div>{{label}}<h3>{{money(sums|sum(attribute=i))}}</h3></div>{% endfor %}</div>
-{% for p,s,c,m in sums %}<a class="row" href="{{link('견적',p.id)}}">{{p.사업명}} · {{p.단계}}<span>{{money(m)}}　{{'%.1f'|format(m*100/s if s else 0)}}%</span></a><progress max="{{[1,s,c]|max}}" value="{{[0,m]|max}}"></progress>{% endfor %}</section>
+<div class="cards">{% for label,i in [('판매',1),('매입',2),('추가 비용',4),('예상 이익',3)] %}<div>{{label}}<h3>{{money(sums|sum(attribute=i))}}</h3></div>{% endfor %}</div>
+{% for p,s,c,m,e in sums %}<a class="row" href="{{link('견적',p.id)}}">{{p.사업명}} · {{p.단계}}<span>{{money(m)}}　{{'%.1f'|format(m*100/s if s else 0)}}%</span></a><progress max="{{[1,s,c]|max}}" value="{{[0,m]|max}}"></progress>{% endfor %}</section>
 {% endif %}
 {% if page=='견적' %}
 <section><h2>고객용 Excel 견적서</h2>
@@ -88,8 +88,8 @@
 {% if t=='project' %}{% for id,name in opts.project.items() %}<option value="{{id}}" {{'selected' if pid==id}}>{{name}}</option>{% endfor %}
 {% else %}{% for v in (opts[t] if t is string else t) %}<option>{{v}}</option>{% endfor %}{% endif %}</select>
 {% if t is string and not opts[t] %}<a href="{{link('프로젝트' if t=='project' else '거래처')}}">먼저 {{'프로젝트' if t=='project' else t}} 등록 →</a>{% endif %}
-{% else %}<input required name="{{k}}" type="{{'number' if t in ('money','qty') else t}}" {% if t=='password' %}minlength="12"{% endif %} maxlength="128" {% if t in ("money","qty") %}min="1"{% endif %} {% if t=='date' %}value="{{today}}"{% endif %}>{% endif %}</label>{% endfor %}
-{% if page=='견적' %}<label>목표 이익률 (%)<input id="margin" type="number" min="0" max="99" step="0.1"></label><label>단위당 추가 비용 (계산용)<input id="extra" type="number" min="0" value="0"></label><label>할인율 % (할인 결과를 판매가로 적용)<input type="number" min="0" max="99" step="0.1" id="discount"></label><output id="estimate"></output>{% endif %}
+{% else %}<input required name="{{k}}" type="{{'number' if t in ('money','qty') else t}}" {% if t=='password' %}minlength="12"{% endif %} maxlength="128" {% if t in ("money","qty") %}min="1" max="{{10000 if t=='qty' else 10000000000}}"{% endif %} {% if t=='date' %}value="{{today}}"{% endif %}>{% endif %}</label>{% endfor %}
+{% if page=='견적' %}<label>목표 이익률 (%)<input id="margin" type="number" min="0" max="99" step="0.1"></label><label>단위당 추가 비용 (예상 원가)<input id="extra" name="추가비용" max="10000000000" type="number" min="0" value="0"></label><label>할인율 % (할인 결과를 판매가로 적용)<input type="number" min="0" max="99" step="0.1" id="discount"></label><output id="estimate"></output>{% endif %}
 <div class="tools"><button type="button" class="quiet" id="cancel">취소</button><button>저장</button></div></form></dialog>
 {% else %}{% for path,body in matches %}<section><strong>{{path}}</strong><p>{{body}}</p></section>{% else %}<p>검색 결과가 없습니다.</p>{% endfor %}{% endif %}
 {% endif %}

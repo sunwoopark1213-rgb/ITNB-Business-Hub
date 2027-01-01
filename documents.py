@@ -61,7 +61,7 @@ def compare(raw, expected):
                 raise ValueError
             for j, cell in enumerate(row, 1):
                 ref = b.active.cell(count, j)
-                if cell.value != ref.value or cell.data_type == "f":
+                if cell.value != ref.value or cell.data_type in ("f","b"):
                     issues.append(
                         f"{ref.coordinate} 기준값 {ref.value} / 입력값 {str(cell.value)[:60]}"
                     )

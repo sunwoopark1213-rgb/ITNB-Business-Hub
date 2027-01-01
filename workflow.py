@@ -118,7 +118,8 @@ def shipments(projects):
     for d in docs.values():
         d["items"] = json.loads(d["items"])
         d["net"] = sum(x["수량"] * x["판매가"] for x in d["items"])
-        d["gross"] = d["net"] + (d["net"] + 5) // 10
+        d["vat"] = d["items"][0].get("vat", (d["net"] + 5) // 10)
+        d["gross"] = d["net"] + d["vat"]
         if d["billed"] and not d["bills"]:
             d["bills"] = [
                 dict(id=0, billed=d["billed"], due=d["due"], amount=d["gross"])
@@ -138,6 +139,12 @@ def shipments(projects):
             if late
             else "미청구" if d["unbilled"] else "미수" if d["left"] else "입금 완료"
         )
+    if single:
+        for row in g.db.execute(
+            "select dispatch,count(*) as n from receipts where dispatch in (select id from dispatch where pid=? and void=0) group by dispatch",
+            args,
+        ):
+            docs[row["dispatch"]]["attempts"] = row["n"]
     return list(docs.values())
 
 
@@ -340,6 +347,7 @@ def install(app, read, options, schema, save, insert):
                     if r["사업"] == pid:
                         item = {key: r[key] for key in schema["견적"]}
                         item["사업"] = new
+                        item["추가비용"] = r.get("추가비용", 0)
                         rid = insert(g.db, "견적", item)
                         ops.history(g.db, g.me["login"], rid, "견적 복제")
             record("프로젝트 복제", f"{pid} → {new}")
@@ -470,6 +478,12 @@ def install(app, read, options, schema, save, insert):
                     raise ValueError(
                         "기존 매출이 납품액을 초과합니다. 원장을 확인하세요."
                     )
+                # Preserve every issued amount. For new series round the running
+                # net and assign only the incremental VAT to this shipment.
+                net = sum(x["수량"] * x["판매가"] for x in lines)
+                prior = sum(v["net"] for v in docs)
+                if all("vat" in v["items"][0] for v in docs):
+                    lines[0]["vat"] = (prior + net + 5) // 10 - (prior + 5) // 10
                 day = date.fromisoformat(f["day"])
                 if day > today:
                     raise ValueError("납품일은 오늘까지 입력하세요.")
@@ -541,6 +555,10 @@ def install(app, read, options, schema, save, insert):
                     f'{pid} / {payment["reference"]} / {payment["amount"]}원',
                 )
             elif action == "취소" and not d["payments"]:
+                if d["id"] != docs[0]["id"]:
+                    raise ValueError(
+                        "부가세 정산을 위해 최근 납품부터 역순으로 취소하세요."
+                    )
                 if sales(rows, pid) > sum(x["net"] for x in docs if x != d):
                     raise ValueError("연결된 매출을 먼저 정정하세요.")
                 g.db.execute("update dispatch set void=1 where id=?", (d["id"],))

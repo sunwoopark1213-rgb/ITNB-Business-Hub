@@ -1,6 +1,6 @@
 """Locally configured templates and line-level checks. No external calls."""
 
-import csv
+import csv, re
 from io import BytesIO, StringIO
 from zipfile import ZipFile
 from decimal import Decimal
@@ -92,7 +92,10 @@ def custom(template, project, items):
 
 
 def number(value):
-    n = Decimal(str(value).strip().replace(",", "").removesuffix("원"))
+    raw = str(value).strip().removesuffix("원").strip()
+    if not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:[.]0+)?", raw):
+        raise ValueError
+    n = Decimal(raw.replace(",", ""))
     if not n.is_finite() or not 0 <= n <= 10**16 or n != int(n):
         raise ValueError
     return int(n)
@@ -162,7 +165,7 @@ def external(file, items, field):
     aliases = [
         ("모델", "모델·규격", "품명", "품목", "제품명", "상세내역"),
         ("수량", "qty"),
-        ("단가", "판매단가", "매입단가", "판매가", "매입가"),
+        ("단가", field, field.replace("가", "단가")),
         ("금액", "공급가액", "합계"),
     ]
     normalize = lambda v: "".join(str(v).lower().split())

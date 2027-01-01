@@ -40,6 +40,9 @@ with tempfile.TemporaryDirectory() as tmp:
         t.click("#quick button")
         step("02")
         assert "2,200,000원" in t.inner_text("#settle")
+        t.fill("[data-price]", "1")
+        assert "1,100,000원" in t.inner_text("#delivery-preview")
+        t.fill("[data-price]", "2")
         t.click('button[value="납품"]')
         t.wait_for_selector('button[value="청구"]')
         step("03")
@@ -87,17 +90,34 @@ with tempfile.TemporaryDirectory() as tmp:
 
         preview()
         t.wait_for_selector("text=3행 ·")
-        assert (
-            "연습거래처" not in t.inner_text("tbody")
-            if t.locator("tbody").count() == 1
-            else True
-        )
+
+        def imported():
+            with app.connect() as db:
+                return db.execute(
+                    "select count(*) from records where kind='거래처' and payload like '%연습거래처%'"
+                ).fetchone()[0]
+
+        assert imported() == 0
         b.active["A3"] = "연습거래처2"
         preview()
         t.wait_for_selector("#commit button")
+        assert imported() == 0
         t.click("#commit button")
         t.wait_for_selector("text=2건을 저장했습니다.")
         t.wait_for_selector("text=연습거래처2")
+        assert imported() == 2
+        for label in t.locator("nav a").all_text_contents():
+            r = t.goto(url + ("/search" if label == "자료 검색" else "/?page=" + label))
+            assert r.status == 200 and label in t.title(), label
+        t.goto(url + "/?page=견적")
+        t.click("#add")
+        t.fill('[name="수량"]', "2")
+        t.fill('[name="매입가"]', "800000")
+        t.fill("#extra", "20000")
+        t.fill("#margin", "20")
+        t.fill("#discount", "10")
+        assert t.input_value('[name="판매가"]') == "922500"
+        assert "205,000" in t.inner_text("#estimate")
         assert not errors, errors
         browser.close()
     server.shutdown()

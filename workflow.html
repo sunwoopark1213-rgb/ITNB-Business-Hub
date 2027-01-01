@@ -39,14 +39,15 @@
 <form method="post" action="/settle/{{pid}}">
 <p>이번에 보낼 수량만 남기세요. 보내지 않을 품목은 0으로 입력합니다. 첫 납품부터 견적이 잠깁니다.</p>
 {% set summary=namespace(net=0) %}{% for x in available %}{% set summary.net=summary.net+x.수량*x.판매가 %}
-<label class="row">{{x['모델·규격']}} · 단가 {{money(x.판매가)}} · 잔여 {{x.수량}}개<input type="number" name="qty{{x.id}}" required min="0" max="{{x.수량}}" value="{{x.수량}}"></label>{% endfor %}
-<p>잔여 전량 기준 (부가세 포함) {{money(summary.net+(summary.net+5)//10)}}</p>
+<label class="row">{{x['모델·규격']}} · 단가 {{money(x.판매가)}} · 잔여 {{x.수량}}개<input type="number" name="qty{{x.id}}" data-price="{{x.판매가}}" required min="0" max="{{x.수량}}" value="{{x.수량}}"></label>{% endfor %}
+{% set prior=shipments|sum(attribute='net') %}{% if shipments and 'vat' not in shipments[0]['items'][0] %}{% set prior=0 %}{% endif %}
+<p id="delivery-preview" aria-live="polite" data-prior="{{prior}}">이번 납품 (부가세 포함) {{money(summary.net+(prior+summary.net+5)//10-(prior+5)//10)}}</p>
 <input type="hidden" name="versions" value="{% for x in available %}{{x.id}}.{{x.version}}{{',' if not loop.last}}{% endfor %}">
 {% if shipments %}<input type="hidden" name="latest" value="{{shipments[0].id}}">{% endif %}
 {{day('납품일')}}<button name="action" value="납품">입력 수량 납품 등록</button> <a href="/quote/{{pid}}">견적서 다운로드</a></form>
 {% endif %}
 {% if doc %}
-<h2>{{'청구서 발행일과 입금 기한을 입력하세요' if not doc.billed else '입금이 완료됐어요' if not doc.left else '받은 금액을 기록하세요'}}</h2>
+<h2>{{'청구서 발행일과 입금 기한을 입력하세요' if doc.unbilled and not doc.open else '입금이 완료됐어요' if not doc.left else '받은 금액을 기록하세요'}}</h2>
 <div class="row">납품 {{doc.delivered}} · 부가세 포함 {{money(doc.gross)}}<a href="/paper/{{pid}}/납품서?doc={{doc.id}}">납품서 다운로드</a></div>
 {% if doc.unbilled %}
 {% if project.실습 %}<p>실습에서는 오늘을 입금 기한으로 설정했어요. <b>청구 등록</b>을 눌러 보세요. 이메일은 전송되지 않습니다.</p>{% endif %}
@@ -56,11 +57,11 @@
 {% for bill in doc.bills %}<div class="row">청구 {{bill.billed}} · 기한 {{bill.due}} · {{money(bill.amount)}} · 미수 {{money(bill.left)}}<a href="/paper/{{pid}}/청구서?doc={{doc.id}}&bill={{bill.id}}">청구서 다운로드</a></div>{% endfor %}
 <p>입금은 청구 순서대로 반영합니다.</p>
 {% for r in doc.payments %}<div class="row">{{r.received}} · {{r.reference}}<b>{{money(r.amount)}} 입금</b>{% if g.admin %}<form method="post" action="/settle/{{pid}}"><input type="hidden" name="doc" value="{{doc.id}}"><input type="hidden" name="receipt" value="{{r.id}}"><button class="quiet remove" name="action" value="입금 취소">입금 취소</button></form>{% endif %}</div>{% endfor %}
-<div class="row"><mark>{{doc.state}}</mark><b>남은 금액 {{money(doc.left)}}</b></div>
+<div class="row"><mark>{{doc.state}}</mark><b>남은 금액 {{money(doc.left)}} · 미청구 {{money(doc.unbilled)}} · 미수 {{money(doc.open)}}</b></div>
 {% if doc.open %}
 {% if project.실습 %}<p>{% if doc.payments %}남은 금액이 자동으로 채워졌어요. <b>입금 저장</b>을 한 번 더 눌러 마쳐 보세요.{% else %}입금액에 <b>1000000</b>을 입력하고 <b>입금 저장</b>을 눌러 보세요. 120만 원이 남습니다.{% endif %}</p>{% endif %}
 <form class="tools" method="post" action="/settle/{{pid}}"><input type="hidden" name="doc" value="{{doc.id}}">{{day('입금일',doc.billed)}}
-<label>입금번호<input required name="reference" maxlength="80" value="{{'연습-'~(doc.payments|length+1) if project.실습 else ''}}"></label>
+<label>입금번호<input required name="reference" maxlength="80" value="{{'연습-'~((doc.attempts|default(0))+1) if project.실습 else ''}}"></label>
 <label>입금액 (원)<input type="number" min="1" required max="{{doc.open}}" name="amount" value="{{doc.open}}"></label><button name="action" value="입금">입금 저장</button></form>
 {% elif not doc.left %}<p>잔액이 0원입니다. 고객사 상세에서 다른 프로젝트와 함께 확인하세요.</p><a href="{{url_for('portal',page='거래처',customer=project.고객사)}}">고객사 현황 보기 →</a>{% endif %}
 {% endif %}

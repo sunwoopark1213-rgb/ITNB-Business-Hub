@@ -17,6 +17,7 @@ function edit(row = {}) {
   }
   if ($("#margin")) $("#estimate").textContent = "";
   if ($("#discount")) $("#discount").dataset.base = row["판매가"] || "";
+  if ($("#margin")) form.elements["수량"].dispatchEvent(new Event("input",{bubbles:true}));
   editor.showModal();
 }
 $("#add")?.addEventListener("click", () => edit());
@@ -54,6 +55,10 @@ if ($("#margin")) {
       rate.value = "";
       discount.value = "";
       discount.dataset.base = e.target.value;
+    }
+    if (rate.value && !cost) {
+      discount.dataset.base = "";
+      f["판매가"].value = "";
     }
     if (rate.value && rate.validity.valid && cost)
       discount.dataset.base = Math.ceil(
@@ -308,3 +313,25 @@ function revealMenu() {
   }
 }
 revealMenu();
+
+const deliveryPreview = $("#delivery-preview");
+if (deliveryPreview) {
+  const delivery = deliveryPreview.closest("form");
+  const prior = Number(deliveryPreview.dataset.prior);
+  const vat = net => Math.floor((net + 5) / 10);
+  function previewDelivery() {
+    const quantities = [...delivery.querySelectorAll("[data-price]")];
+    if (quantities.some(q => !q.validity.valid)) {
+      deliveryPreview.textContent = "잔여 수량 범위 안에서 정수로 입력하세요.";
+      return;
+    }
+    const net = quantities.reduce((sum,q) => sum + Number(q.dataset.price) * q.valueAsNumber, 0);
+    const tax = vat(prior + net) - vat(prior);
+    const won = n => n.toLocaleString("ko-KR") + "원";
+    deliveryPreview.textContent = net
+      ? `이번 납품 · 공급가액 ${won(net)} + 부가세 ${won(tax)} = ${won(net+tax)}`
+      : "납품 수량을 한 개 이상 입력하세요.";
+  }
+  delivery.addEventListener("input", previewDelivery);
+  previewDelivery();
+}

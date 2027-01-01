@@ -516,8 +516,18 @@ def save(k, rows, fields=None):
         )
     if k == "거래 원장" and d["유형"] == "매출":
         workflow.limit_sales(rows, d["사업"], d["단가"] * d["수량"], rid)
-    if k == "견적" and d["수량"] * max(d["매입가"], d["판매가"]) >= 10**15:
-        raise ValueError("Excel 금액 범위를 초과했습니다.")
+    if k == "견적":
+        extra = str(f.get("추가비용", (old or {}).get("추가비용", 0)) or "0").strip()
+        if not extra.isdecimal() or len(extra) > 11 or int(extra) > 10**10:
+            raise ValueError("추가 비용은 0~100억 원 사이 정수로 입력하세요.")
+        d["추가비용"] = int(extra)
+        quote = [x for x in rows[k] if x["사업"] == d["사업"] and x["id"] != rid] + [d]
+        for price in ("판매가", "매입가"):
+            net = sum(x["수량"] * x[price] for x in quote)
+            if net + (net + 5) // 10 >= 10**15:
+                raise ValueError(
+                    "부가세 포함 견적 총액이 Excel 15자리 범위를 초과합니다."
+                )
     if old and k == "프로젝트":
         if old.get("실습"):
             d["실습"] = True
@@ -706,7 +716,8 @@ def portal():
         sale, cost = [
             sum(x[key] * x["수량"] for x in items) for key in ("판매가", "매입가")
         ]
-        totals.append((p, sale, cost, sale - cost))
+        extras = sum(x.get("추가비용", 0) * x["수량"] for x in items)
+        totals.append((p, sale, cost, sale - cost - extras, extras))
     q = request.args.get("q", "").strip().casefold()
     listing = rows.get(page, [])
     if pid:
@@ -990,6 +1001,10 @@ def post_items(pid):
             for x in rows["거래 원장"]
         ):
             raise ValueError("이미 사용한 증빙번호입니다. 기존 거래를 확인하세요.")
+        if any(x["사업"] == pid and x["유형"] == side for x in rows["거래 원장"]):
+            raise ValueError(
+                "이 사업에 이미 같은 유형의 전표가 있습니다. 남은 거래만 원장에 직접 입력하세요."
+            )
         if not ref or len(ref) > 80 or day > date.today():
             raise ValueError("증빙번호와 거래일을 확인하세요.")
         if request.form.get("versions") != ",".join(
