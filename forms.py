@@ -36,6 +36,14 @@ def order(template, items, supplier):
     total = 0
     if "수량" not in str(s["G20"].value):
         raise ValueError("발주서 기본양식을 확인하세요.")
+    # Original ITNB template combines two line totals into one vertical cell.
+    if "K21:L22" in {str(r) for r in s.merged_cells.ranges}:
+        s.unmerge_cells("K21:L22")
+        for line in (21, 22):
+            s.merge_cells(f"K{line}:L{line}")
+        from copy import copy
+
+        s["K22"]._style = copy(s["K21"]._style)
     for i in (21, 22):
         for col in "CGHK":
             put(s, col + str(i), None)

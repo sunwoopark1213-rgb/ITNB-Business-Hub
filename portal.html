@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{page}} · ITNB Business Hub</title><link rel="stylesheet" href="/portal.css">
-{% macro link(k,p=None) %}{{url_for('portal',page=k,pid=p) if k!='자료 검색' else '/search'}}{% endmacro %}
+{% macro link(k,p=None) %}{{url_for('portal',page=k,pid=p) if k not in ('자료 검색','비밀번호') else '/search' if k=='자료 검색' else '/password'}}{% endmacro %}
 {% macro money(n) %}{{'{:,}'.format(n)}}원{% endmacro %}
 {% macro messages() %}{% for c,m in get_flashed_messages(with_categories=true) %}<div role="alert" class="{{c}}">{{m}}</div>{% endfor %}{% endmacro %}
 {% if page=="로그인" %}
@@ -9,7 +9,7 @@
 <defs><linearGradient id="glass" x2="1" y2="1"><stop stop-color="#8af4ec" stop-opacity=".8"/><stop offset="1" stop-color="#518cff" stop-opacity=".14"/></linearGradient></defs>
 {% for dy in [72,36,0] %}<g transform="translate(0 {{dy}})"><path d="M60 77 196 13 335 77 198 142Z" fill="url(#glass)" stroke="#c0fff8" stroke-opacity=".8"/><path d="M60 77v7l138 66 137-66v-7l-137 65Z" fill="#96fff8" opacity=".32"/></g>{% endfor %}
 <path d="M132 78l66 30 66-31m-98-15 31 15 35-16" stroke="#f0ffff" stroke-width="4" stroke-linecap="round"/>
-</svg><h2>한곳에서 관리하는<br>프로젝트와 거래 내역</h2><p>견적 작성부터 납품, 청구, 입금 확인까지</p></div><section><small>ITNB　/　BUSINESS HUB</small><h1>{{'가상 자료로 둘러보기' if demo else '최초 관리자 등록' if first else '로그인'}}</h1>
+</svg><h2>견적서 한 장으로<br>서류 준비부터 수금까지</h2><p>견적 검증 · 서류 초안 · 대금 관리</p></div><section><small>ITNB　/　BUSINESS HUB</small><h1>{{'가상 자료로 둘러보기' if demo else '최초 관리자 등록' if first else '로그인'}}</h1>
 {{messages()}}<form method="post"><label>아이디<input required maxlength="50" name="login" value="{{'demo' if demo else ''}}"></label>
 <label>비밀번호<input required type="password" minlength="{{12 if first else 1}}" maxlength="128" name="password" value="{{'demo' if demo else ''}}" placeholder="12자 이상"></label>
 <button>시작하기 →</button></form><p>{{'체험용 DB입니다. 실제 자료를 입력하지 마세요.' if demo else '이 PC에서 사용할 관리자를 처음 한 번 등록하세요.' if first else '이 PC에 등록한 계정으로 접속하세요.'}}</p></section></main>
@@ -31,9 +31,11 @@
 '운영 관리':'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm6 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
 'NAS 검색':'M3 6h18v12H3Zm4 8h1m4 0h5'
 } %}
-<button id="all-menu" class="quiet" aria-controls="menu" aria-expanded="false">전체 메뉴 ＋</button><nav id="menu" aria-label="업무 메뉴">{% for k in g.menu %}
-{% if k in ['거래처','매입 단가','계정'] %}<small class="group">{{{'거래처':'사업 관리','매입 단가':'가격과 실적','계정':'관리자'}[k]}}</small>{% endif %}
-<a data-index="{{loop.index}}" class="{{'active' if page==k}}" {% if page==k %}aria-current="page"{% endif %} href="{{link(k)}}"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="{{icons.get(k,'')}}"/></svg>{{k}}</a>
+{% set active=namespace(name='거래 관리') %}
+{% for name,sub in g.sections.items() if page in sub %}{% set active.name=name %}{% endfor %}
+{% set titles={'문서 작업실':'견적','거래 관리':'프로젝트','대금 관리':'거래 원장','단가 비교':'매입 단가','설정':'운영 관리'} %}
+<button id="all-menu" class="quiet" aria-controls="menu" aria-expanded="false">전체 메뉴 ＋</button><nav id="menu" aria-label="업무 메뉴">{% for name,sub in g.sections.items() %}
+<a class="{{'active' if active.name==name}}" {% if active.name==name %}aria-current="page"{% endif %} href="{{link(sub[0])}}"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="{{icons.get(titles.get(name,name),'')}}"/></svg>{{name}}</a>
 {% endfor %}</nav>
 <button class="quiet" id="tour">사용법 둘러보기</button></aside>
 <main id="workspace"><header><span>{{'● 체험 모드' if demo else '● 사내 서버' if shared else '● 로컬 전용'}}　/　{{today}}</span>
@@ -46,7 +48,7 @@
 <small>ITNB　 /　 BUSINESS HUB</small>
 <h1>{{g.me.name}}님, 오늘의 업무입니다.</h1>
 <p>{% if due %}만료됐거나 90일 안에 갱신을 검토할 계약이 <strong>{{due|length}}건</strong> 있어요.{% else %}90일 안에 갱신을 검토할 계약이 없습니다.{% endif %}</p>
-<a href="{{link('프로젝트')}}">프로젝트 열기 →</a>{% if due %}<a href="#renewals">갱신 일정 보기</a>{% else %}<a href="/search">자료 찾기</a>{% endif %}
+{% if g.sales %}<a href="{{link('문서 작업실')}}">견적서 검증하기 →</a>{% else %}<a href="{{link('프로젝트')}}">프로젝트 열기 →</a>{% endif %}{% if due %}<a href="#renewals">갱신 일정 보기</a>{% else %}<a href="/search">자료 찾기</a>{% endif %}
 </div>
 {% set phases=['영업','견적','수주','납품','완료','보류'] %}
 {% set palette=['#81b6ff','#5ce2d0','#ffcd83','#bbadff','#8ed99f','#b5c6d6'] %}
@@ -68,12 +70,16 @@
 {% endfor %}</div>
 </div></section>
 {% include "workflow.html" %}
-<div class="cards metrics">{% for k in ['프로젝트','장비','계약','영업 기회'] %}<a href="{{link(k)}}"><svg width="38" height="38" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="{{icons[k]}}"/></svg><span>{{k}}<b>{{(rows[k]|rejectattr('교체완료')|list|length) if k=='장비' else rows[k]|length}}</b></span></a>{% endfor %}</div>
+{% if g.ledger %}<div class="cards money-summary">
+{% for label,value in [('미청구',shipments|sum(attribute='unbilled')),('미수금',shipments|sum(attribute='open')),('기한 경과',shipments|selectattr('state','eq','기한 경과')|list|length)] %}
+<a href="{{link('거래 원장')}}#unpaid">{{label}}<b>{{value|string+'건' if loop.last else money(value)}}</b></a>{% endfor %}</div>{% endif %}
 <div class="split overview"><section><h2>최근 등록 사업 <a href="{{link('프로젝트')}}">전체 보기 →</a></h2>{% for x in rows['프로젝트'][:8] %}<a class="row" href="{{link('홈',x.id)}}"><span>{{x.사업명}}<small class="sub">{{x.고객사}}</small></span><mark data-state="{{x.단계}}">{{x.단계}}</mark></a>{% else %}<p>고객사를 등록하고 프로젝트를 만들어 보세요.</p><a href="{{link('거래처')}}">거래처 보기 →</a>{% endfor %}</section>
 <section id="renewals"><h2>유지보수 갱신 알림 <a href="{{link('계약')}}">계약 보기 →</a></h2>{% for days,x in due[:8] %}<a class="row" href="{{link('계약',x.사업)}}"><span>{{opts.project[x.사업]}}<small class="sub">{{x.계약명}} · {{x.종료일}}</small></span><mark data-state="{{'긴급' if days<=7 else '예정' if days<=30 else '대기'}}">{{'만료' if days<0 else '오늘' if days==0 else 'D-'+days|string}}</mark></a>{% else %}<p>예정된 만료가 없습니다.</p>{% endfor %}</section></div>
-{% else %}<h1>{{'사업 진행' if project and page=='홈' else page}}</h1>{% endif %}
-{% if project %}<section id="project"><small>{{project.고객사}}　/　{{project.단계}}</small><h2>{{project.사업명}}</h2><div class="tools">
-{% for k in ['장비','계약','영업 기회','견적','거래 원장'] if k in g.menu %}<a class="quiet" href="{{link(k,pid)}}">{{k}} {{rows[k]|selectattr("사업","eq",pid)|list|length}}</a>{% endfor %}<a href="{{link(page)}}">전체 보기</a>{% if page!='홈' %}<a href="{{link('홈',pid)}}#settle">사업 진행 화면 →</a>{% endif %}</div></section>{% endif %}
+{% else %}<h1>{{'사업 진행' if project and page=='홈' else '단가 비교' if page=='매입 단가' else page}}</h1>{% endif %}
+{% if page not in ['홈','장비'] and g.sections[active.name]|length>1 %}<div class="tools subtabs">{% for sub in g.sections[active.name] %}<a href="{{link(sub,pid if sub in ['견적','문서 작업실','거래 원장','계약','영업 기회'] else None)}}" class="{{'current' if sub==page}}">{{sub}}</a>{% endfor %}</div>{% endif %}
+{% if page=='문서 작업실' %}{% include 'studio.html' %}{% endif %}
+{% if project %}<section id="project"><small>{{project.고객사}}　/　{{project.단계}}</small><h2>{{project.사업명}}</h2><div class="tools">{% if g.sales and page!='문서 작업실' %}<a href="{{link('문서 작업실',pid)}}">서류 초안 만들기</a>{% endif %}
+{% for k in ['계약','견적','거래 원장'] if k in g.menu %}<a class="quiet" href="{{link(k,pid)}}">{{k}} {{rows[k]|selectattr("사업","eq",pid)|list|length}}</a>{% endfor %}<a href="{{link(page)}}">전체 보기</a>{% if page!='홈' %}<a href="{{link('홈',pid)}}#settle">사업 진행 화면 →</a>{% endif %}</div></section>{% endif %}
 {% if page!='홈' or project %}{% include "workflow.html" %}{% endif %}
 {% if page!='견적' %}{% include 'panels.html' %}{% endif %}
 {% if page=='경영 현황' or (page=='견적' and pid) %}

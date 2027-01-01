@@ -1,0 +1,60 @@
+{% if g.review %}
+{% set d=g.review %}
+<section class="startbox">
+<small>02　/　검토 후 저장</small>
+<h2>{{d.customer}} · {{d.name}}</h2>
+<p>품목별 공급가액과 부가세가 일치합니다. {% if d.matched %}발주서 모델·수량과 매입 금액도 확인했습니다.{% endif %} 검토 시간은 15분입니다.</p>
+<div class="cards">{% for text,v in [('공급가액',d.net),('부가세',d.tax),('합계',d.gross)] %}<div>{{text}}<h3>{{money(v)}}</h3></div>{% endfor %}</div>
+<form method="post" id="approve">
+<input type="hidden" name="confirm" value="{{g.token}}">
+{% for x in d['items'] %}
+<div class="quote-line"><div><b>{{x.model}}</b><p>{{x.qty}}개 × {{money(x.sale)}} = {{money(x.qty*x.sale)}}</p>
+{% if x.prior %}최근 등록 판매가 {{money(x.prior)}}{% endif %}
+{% for r in x.prices %}<div class="sub">{{r.공급사}} · {{money(r.매입가)}} · {{r.기준일}}</div>{% endfor %}</div>
+<label>매입 단가 (원)<input name="cost{{loop.index0}}" data-sale="{{x.sale}}" data-count="{{x.qty}}" type="number" min="1" max="10000000000" required value="{{x.input}}" {{'readonly' if d.matched}}><output></output></label></div>
+{% endfor %}
+<div class="hint" id="gross-margin" aria-live="polite"></div>
+<label>사업 예정일<input type="date" name="due" required value="{{request.form.get('due',today)}}"></label>
+{% if d.customer not in opts.고객사 %}<p>신규 고객사를 함께 등록합니다. 담당자와 연락처는 거래 관리 → 거래처에서 보완하세요.</p>{% endif %}
+<label id="loss" hidden><input type="checkbox" name="loss">역마진 품목과 금액을 확인했습니다.</label>
+<label><input type="checkbox" name="accept" required>고객사·사업명·가격을 확인했으며 내 담당 사업으로 등록합니다.</label>
+<div class="tools"><button>확인 후 사업과 견적 저장</button><a href="{{link('문서 작업실')}}">취소하고 다시 선택</a></div>
+</form></section>
+{% elif project %}
+<section class="startbox"><small>03　/　서류 준비</small><h2>{{project.고객사}} · {{project.사업명}}</h2>
+{% if lines %}
+<p>총 {{lines|length}}개 품목 · 견적서, 발주서, 납품서, 검수확인서 및 하자보증이행서약서, 대금청구서</p>
+<p class="hint">견적 전량 기준의 검토용 초안입니다. 실제 납품·청구·입금은 기록되지 않습니다. <b>매입 원가가 포함된 ZIP 전체를 고객에게 보내지 마세요.</b></p>
+<form class="tools" method="post" action="/studio/{{pid}}/bundle">
+<input type="hidden" name="versions" value="{% for x in lines %}{{x.id}}.{{x.version}}{{',' if not loop.last}}{% endfor %}">
+<label>발주 대상<select name="supplier"><option value="">공급사 나중에 기입</option>{% for v in opts.공급사 %}<option>{{v}}</option>{% endfor %}</select></label>
+<button>서류 초안 ZIP 다운로드</button><a href="/quote/{{pid}}">고객용 견적서만 받기</a></form>
+{% else %}<a href="{{link('견적',pid)}}#new">견적 품목 등록 →</a>{% endif %}
+{% if lines %}
+<form class="papercheck" method="post" action="/studio/{{pid}}/check">
+<h3>확인이 필요한 서류 · {{checklist.required|length-checklist.checked|length}}건</h3>
+<p>검토를 마친 서류를 표시하세요. 견적 품목이 바뀌면 다시 확인해야 합니다.</p>
+<input type="hidden" name="rev" value="{{checklist.rev}}"><input type="hidden" name="version" value="{{project.version}}">
+{% for name in checklist.required %}<label><input type="checkbox" name="done" value="{{name}}" {{'checked' if name in checklist.checked}}>{{name}}</label>{% endfor %}
+<button class="quiet">확인 상태 저장</button></form>{% endif %}
+<h3>서류와 대금 진행 상태</h3>
+<p>발급·제출 여부는 직접 확인하세요. 초안 출력은 다운로드 요청 이력입니다.</p>
+{% for k,v in [('견적 등록',lines|length),('초안 출력 이력',pid|string in drafted)] %}<div class="row">{{k}}<mark>{{'있음' if v else '없음'}}</mark></div>{% endfor %}
+{% if g.ledger %}<div class="row">납품 {{shipments|length}}회<a class="primary" href="{{link('홈',pid)}}#settle">납품·청구·입금 처리 →</a></div>
+{% for x in shipments %}<a class="row" href="/?pid={{pid}}&doc={{x.id}}#settle">#{{x.id}} · {{x.state}} · 미청구 {{money(x.unbilled)}} · 미수 {{money(x.open)}}</a>{% endfor %}{% endif %}
+</section>
+{% else %}
+<section class="studio-intake">
+<small>01　/　견적서 확인</small><h2>견적서 한 장으로 시작하세요</h2>
+<p>고객사와 품목을 읽고 공급가액·부가세·합계를 검산합니다. 확인 전에는 저장하지 않습니다.</p>
+<form method="post" enctype="multipart/form-data" id="intake">
+<label id="dropquote"><strong>견적서.xlsx를 여기로 끌어 놓으세요</strong><input type="file" required name="quote" accept=".xlsx"></label>
+<label>발주서 대조 (선택) · ITNB 발주서 Excel 2품목 이내<input type="file" name="order" accept=".xlsx"></label>
+<div class="tools"><button>읽고 검증하기 →</button><a href="/studio/sample">연습용 견적서 받기 · 원가 포함</a></div>
+</form>
+<details><summary>어떤 파일을 올릴 수 있나요?</summary><p>Hub 고객용 견적서, 예제 양식, 기본 사내 견적 양식의 단일 시트 XLSX를 지원합니다. 예제 첫 줄 B열은 고객사, C열은 사업명입니다. 수식은 값으로 붙여 넣고 상품은 최대 100행까지 넣으세요. 고객용 견적서에 없는 매입가는 다음 화면에서 입력합니다.</p></details>
+</section>
+<section><h2>기존 사업에서 서류 만들기</h2>
+<form method="get" class="tools"><input type="hidden" name="page" value="문서 작업실"><select aria-label="기존 사업" required name="pid"><option value="">사업 선택</option>{% for id,name in opts.project.items() %}<option value="{{id}}">{{name}}</option>{% endfor %}</select><button>서류 준비</button></form>
+{% for p in rows['프로젝트'][:6] %}<a class="row" href="{{link('문서 작업실',p.id)}}">{{opts.project[p.id]}}<mark>{{'출력 이력 있음' if p.id|string in drafted else '초안 미출력'}}</mark></a>{% endfor %}</section>
+{% endif %}

@@ -75,7 +75,8 @@ with tempfile.TemporaryDirectory() as tmp:
         t.click("text=새 사업 생성")
         t.wait_for_selector("text=입력 수량 납품 등록")
         assert "2,200,000원" in t.inner_text("#settle")
-        t.click("nav a:text-is('거래처')")
+        t.click("nav a:text-is('거래 관리')")
+        t.click(".subtabs a:text-is('거래처')")
         t.click("summary:has-text('Excel')")
         b = Workbook()
         b.active.append(["회사명", "구분", "담당자", "연락처"])
@@ -106,9 +107,18 @@ with tempfile.TemporaryDirectory() as tmp:
         t.wait_for_selector("text=2건을 저장했습니다.")
         t.wait_for_selector("text=연습거래처2")
         assert imported() == 2
-        for label in t.locator("nav a").all_text_contents():
-            r = t.goto(url + ("/search" if label == "자료 검색" else "/?page=" + label))
-            assert r.status == 200 and label in t.title(), label
+        labels = t.locator("nav a").all_text_contents()
+        assert labels == [
+            "홈",
+            "문서 작업실",
+            "거래 관리",
+            "대금 관리",
+            "단가 비교",
+            "자료 검색",
+            "설정",
+        ]
+        for anchor in t.locator("nav a").evaluate_all("links=>links.map(x=>x.href)"):
+            assert t.goto(anchor).status == 200
         t.goto(url + "/?page=견적")
         t.click("#add")
         t.fill('[name="수량"]', "2")

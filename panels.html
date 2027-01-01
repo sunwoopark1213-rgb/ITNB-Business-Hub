@@ -43,9 +43,7 @@
 {% for label,amount in [('아직 청구하지 않은 금액',shipments|sum(attribute='unbilled')),('청구 후 미수금',shipments|sum(attribute='open')),('입금 완료 금액',shipments|sum(attribute='gross')-shipments|sum(attribute='left'))] %}
 <div class="row"><span>{{label}}</span><b>{{money(amount)}}</b></div>{% endfor %}
 {% else %}
-<h2>최근 등록 장비 <a href="{{link('장비')}}">전체 보기 →</a></h2>
-{% for x in (rows['장비']|rejectattr('교체완료')|list)[:4] %}<a class="row" href="{{link('장비',x.사업)}}"><span>{{x['모델·규격']}}<small class="sub">{{opts.project[x.사업]}}</small></span>{{x.시리얼}}</a>{% else %}<a href="{{link('장비')}}">장비 보기 →</a>{% endfor %}
-{% endif %}</section>
+<h2>거래 자료</h2><a href="{{link('거래처')}}">고객사별 거래 보기 →</a>{% endif %}</section>
 <section><h2>다음 영업 활동 <a href="{{link('영업 기회')}}">전체 보기 →</a></h2>
 {% for x in (rows['영업 기회']|selectattr('상태','in',['검토','제안'])|sort(attribute='예정일'))[:4] %}<a class="row" href="{{link('영업 기회',x.사업)}}"><span>{{x.제안명}} · {{x.다음활동}}<small class="sub">{{opts.project[x.사업]}}</small></span><mark>{{x.예정일}}</mark></a>{% else %}<a href="{{link('영업 기회')}}">활동 등록하기 →</a>{% endfor %}</section></div>
 {% endif %}{% endif %}

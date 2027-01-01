@@ -166,13 +166,6 @@ def suggestions(rows):
                 r["계약명"] + " 갱신",
                 r["종료일"] + " 종료 · 갱신 의사 확인",
             )
-    for r in rows["장비"]:
-        if not r.get("교체완료") and r["설치일"] <= str(threshold):
-            yield (
-                r["사업"],
-                r["모델·규격"] + " 교체 검토",
-                r["설치일"] + " 설치 · 사용 상태 확인",
-            )
 
 
 def context(rows, opts, page, pid):

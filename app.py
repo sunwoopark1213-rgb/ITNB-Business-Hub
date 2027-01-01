@@ -1,3 +1,5 @@
+import studio
+from itsdangerous import URLSafeTimedSerializer
 import storage, subprocess
 import workflow
 import operations as ops
@@ -281,13 +283,15 @@ def before():
     g.partner = g.admin or rights.get("partner", g.sales)
     g.menu = ["홈", "거래처", "프로젝트", "장비", "계약", "영업 기회", "자료 검색"]
     if g.sales:
-        g.menu += ["매입 단가", "견적"]
+        g.menu += ["매입 단가", "견적", "문서 작업실"]
     if g.ledger:
         g.menu += ["거래 원장"]
     if g.admin:
         g.menu += ["경영 현황", "계정", "운영 관리"] + (
             ["NAS 검색"] if archive.folder else []
         )
+
+    studio.menu()
 
 
 @app.teardown_request
@@ -529,6 +533,8 @@ def save(k, rows, fields=None):
                     "부가세 포함 견적 총액이 Excel 15자리 범위를 초과합니다."
                 )
     if old and k == "프로젝트":
+        if old.get("서류확인") and all(old[k] == d[k] for k in ["사업명", "고객사"]):
+            d["서류확인"] = old["서류확인"]
         if old.get("실습"):
             d["실습"] = True
         if (
@@ -641,7 +647,18 @@ def portal():
     if pid and pid not in opts["project"]:
         abort(403)
     project = next((x for x in rows["프로젝트"] if x["id"] == pid), None)
-    if request.method == "POST":
+    if page == "문서 작업실" and request.method == "POST":
+        response = studio.review(
+            rows,
+            options,
+            save,
+            URLSafeTimedSerializer(app.secret_key, salt="intake-v1"),
+        )
+        if response is not None:
+            return response
+        rows = visible(data())
+        opts = options(rows)
+    elif request.method == "POST":
         if page not in schema or (page == "거래처" and not g.partner):
             abort(403)
         try:
@@ -763,6 +780,17 @@ def portal():
                     break
     return render_template(
         "portal.html",
+        drafted=(
+            {
+                r[0]
+                for r in g.db.execute(
+                    "select distinct subject from audit where event='서류 초안 출력'"
+                )
+            }
+            if page == "문서 작업실"
+            else set()
+        ),
+        checklist=studio.checklist(project, rows) if page == "문서 작업실" else {},
         shared=bool(public_host),
         backup_failed=ops.last_failure,
         **panel_data(rows, page, pid, listing),
@@ -1127,6 +1155,7 @@ def problem(error):
 
 
 app.config["DEMO"] = demo
+studio.install(app, lambda: visible(data()), home)
 workflow.install(app, lambda: visible(data()), options, schema, save, insert)
 
 if __name__ == "__main__":

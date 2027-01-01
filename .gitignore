@@ -29,3 +29,7 @@
 !/itnb.service
 !/SERVER.md
 !/test_amounts.py
+
+!/studio.py
+!/studio.html
+!/test_studio.py

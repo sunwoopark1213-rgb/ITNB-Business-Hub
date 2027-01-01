@@ -39,14 +39,14 @@ with tempfile.TemporaryDirectory() as tmp:
         t.set_viewport_size(dict(width=390, height=844))
         t.click("#all-menu")
         assert t.get_attribute("#all-menu", "aria-expanded") == "true"
-        t.click('nav a:text-is("거래 원장")')
+        t.click('nav a:text-is("대금 관리")')
         assert t.locator("td[data-label=단가]").first.is_visible()
         assert t.evaluate("document.documentElement.scrollWidth<=innerWidth")
         t.click("#all-menu")
         t.keyboard.press("Escape")
         assert t.get_attribute("#all-menu", "aria-expanded") == "false"
         t.set_viewport_size(dict(width=1280, height=820))
-        t.click("nav a:text-is('프로젝트')")
+        t.click("nav a:text-is('거래 관리')")
         t.click("table a")
         t.click("#project a:has-text('견적')")
         t.locator(".edit").first.click()

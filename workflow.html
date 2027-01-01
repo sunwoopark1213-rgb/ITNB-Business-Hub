@@ -7,7 +7,7 @@
 {% if page=='홈' and not project %}
 <section class="startbox launch">
 {% if demo and g.sales and g.ledger %}
-<small>처음이라면 여기서 시작하세요</small>
+<small>대금 관리 실습</small>
 <h2>견적부터 입금까지 직접 해보기</h2>
 <p>가상 견적이 준비돼 있어요. 서버 2대를 납품하고 잔금까지 받아 보세요.</p>
 <div class="tools">{{practice()}}{% for r in rows['프로젝트']|selectattr('실습') %}{% if loop.first %}<a href="{{link('홈',r.id)}}">최근 실습 이어서 하기</a>{% endif %}{% endfor %}</div>
@@ -69,7 +69,7 @@
 {% endif %}
 <details><summary>입금했는데 매출이 안 보이나요?</summary><p>여기서는 부가세를 포함한 수금만 관리합니다. 매출은 견적 화면의 ‘실제 거래로 등록’에서 증빙을 확인한 뒤 따로 등록하세요. 프로젝트 진행 단계도 별도로 관리합니다.</p>{% if g.sales %}<a href="{{link('견적',pid)}}#posting">실제 거래 등록 화면 →</a>{% endif %}</details>
 {% elif g.sales %}<a href="{{link('견적',pid)}}">견적 작성 및 확인 →</a>
-{% else %}<p>설치 완료 후 장비를 등록하고 유지보수 기한을 기록하세요.</p><a href="{{link('장비',pid)}}#new">장비 등록하기 →</a>{% endif %}
+{% else %}<p>계약 내용을 확인하고 만료일을 기록하세요.</p><a href="{{link('계약',pid)}}#new">계약 등록하기 →</a>{% endif %}
 </section>
 <details class="practice"><summary>이 프로젝트를 복제해 새 사업 만들기</summary>
 <form method="post" action="/clone/{{pid}}" class="tools">
@@ -82,16 +82,16 @@
 <section class="startbox"><small>고객사 통합 현황 · 접근 가능한 사업 기준</small><h2>{{customer}}</h2>
 {% if g.ledger %}<div class="row">누적 매출 {{money(customer_total.매출)}}<b>이익 {{money(customer_total.이익)}}</b></div>{% endif %}
 {% for n in selected %}<a class="row" href="{{link('홈',n)}}">{{opts.project[n]}} →{% if balances.get(n) %}<mark>{{balances[n].state}} · {{money(balances[n].left)}}</mark>{% endif %}</a>{% else %}등록된 사업이 없습니다.{% endfor %}
-{% for k in ['장비','계약','영업 기회'] %}<details open><summary>{{k}} {{customer_rows[k]|length}}건</summary>
+{% for k in ['계약','영업 기회'] %}<details open><summary>{{k}} {{customer_rows[k]|length}}건</summary>
 {% for x in customer_rows[k] %}<a class="row" href="{{link(k,x.사업)}}">{{x['모델·규격'] or x.계약명 or x.제안명}} · {{x.시리얼 or x.종료일 or x.예정일}} <span>{{x.상태 or ('교체 완료' if x.교체완료 else x.설치위치)}}</span></a>{% endfor %}</details>{% endfor %}</section>
 {% endif %}
 {% if page in ['거래 원장','홈','경영 현황'] and g.ledger and not pid %}
 {% if missing %}<section><h2>납품과 매출 차이 · 공급가액 기준</h2>{% for k,v in missing.items() %}<a class="row" href="/?pid={{k}}">{{opts.project[k]}} · {{'매출 부족' if v>0 else '매출 초과'}} {{money(v|abs)}}</a>{% endfor %}</section>{% endif %}
 {% set outstanding=shipments|selectattr('left')|list %}
-{% if outstanding %}<section><h2>미청구 · 미수금 <mark>{{outstanding|length}}건</mark></h2>
+{% if not outstanding and page=='거래 원장' %}<p id="unpaid">미청구·미수금이 없습니다.</p>{% endif %}{% if outstanding %}<section id="unpaid"><h2>미청구 · 미수금 <mark>{{outstanding|length}}건</mark></h2>
 <p>전체 기간 · 부가세 포함 · 납품 등록한 사업 기준</p>
 {% for x in outstanding|sort(attribute='delivered') %}<a class="row" href="/?pid={{x.pid}}&doc={{x.id}}#settle">{{x.customer}} · {{x.project}}<mark>{{x.state}} · 미청구 {{money(x.unbilled)}} · 미수 {{money(x.open)}}</mark></a>{% endfor %}</section>{% endif %}{% endif %}
-{% if page=='영업 기회' %}<section><h2>갱신과 교체를 검토할 고객</h2><p>계약 만료까지 90일 이내이거나 설치 후 5년 이상 지난 장비를 표시합니다.</p>
+{% if page=='영업 기회' %}<section><h2>갱신과 교체를 검토할 고객</h2><p>계약 만료까지 90일 이내이거나 만료된 계약을 표시합니다.</p>
 {% for n,title,reason in suggestions if not pid or n==pid %}<div class="row">{{opts.project[n]}} · {{title}}<small class="sub">{{reason}}</small>
 <button class="quiet lead" data-pid="{{n}}" data-title="{{title}}" data-reason="{{reason}}">영업 기회로 작성</button></div>{% else %}현재 조건에 해당하는 사업이 없습니다.{% endfor %}</section>{% endif %}
 {% if page=='매입 단가' and changes %}<section><h2>직전 매입 대비 변동</h2>{% for a,b,pct in changes if a in listing %}<div class="row">{{a.공급사}} · {{a['모델·규격']}} <span>{{money(b.매입가)}} → {{money(a.매입가)}}　<mark>{{'%+.1f'|format(pct)}}%</mark></span></div>{% endfor %}</section>{% endif %}

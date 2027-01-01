@@ -107,6 +107,11 @@ document
         )),
   );
 const tips = {
+  "문서 작업실":"Excel 견적서를 올려 금액을 확인하고 서류 초안을 만드세요.",
+  "거래 관리":"프로젝트, 거래처, 계약을 한곳에서 관리합니다.",
+  "대금 관리":"미청구, 미수금과 거래 원장을 확인합니다.",
+  "단가 비교":"같은 모델의 공급사별 가격과 기준일을 확인합니다.",
+  설정:"비밀번호와 권한에 따른 운영 메뉴를 확인합니다.",
   "거래 원장":
     "증빙을 확인한 매입, 매출과 비용을 부가세 제외 금액으로 등록합니다.",
   "운영 관리": "백업 상태와 로그인·변경 내역을 확인합니다.",
@@ -353,3 +358,50 @@ document.addEventListener("keydown", event => {
     allMenu.focus();
   }
 });
+
+const dropquote = $("#dropquote");
+if (dropquote) {
+  dropquote.ondragover = event => {
+    event.preventDefault();
+    dropquote.classList.add("dragging");
+  };
+  dropquote.ondragleave = () => dropquote.classList.remove("dragging");
+  dropquote.ondrop = event => {
+    event.preventDefault();
+    dropquote.ondragleave();
+    const input = dropquote.querySelector("input");
+    input.files = event.dataTransfer.files;
+    input.setCustomValidity(input.files.length === 1 ? "" : "견적서 하나만 선택하세요.");
+    input.reportValidity();
+  };
+  dropquote.querySelector("input").onchange = event => event.target.setCustomValidity("");
+}
+if ($("#approve")) {
+  const calculate = () => {
+    let total = 0, loss = false, complete = true;
+    for (const input of document.querySelectorAll("[data-sale]")) {
+      const out = input.nextElementSibling;
+      const diff = (Number(input.dataset.sale) - input.valueAsNumber) * Number(input.dataset.count);
+      if (!input.validity.valid) {
+        complete = false;
+        out.textContent = "매입 단가를 확인하세요.";
+        continue;
+      }
+      total += diff;
+      loss ||= diff < 0;
+      out.dataset.negative = String(diff < 0);
+      out.textContent = (diff < 0 ? "역마진 " : "차액 ") + diff.toLocaleString("ko-KR") + "원";
+    }
+    $("#gross-margin").textContent = complete ? "판매액 − 매입액 (부가세·비용 제외)  " + total.toLocaleString("ko-KR") + "원" : "매입가 입력 후 차액을 계산합니다.";
+    $("#loss").hidden = !loss;
+    $("#loss input").required = loss;
+  };
+  $("#approve").addEventListener("input", e => {
+    if (e.target.hasAttribute("data-sale")) {
+      $("#loss input").checked = false;
+      $("#approve [name=accept]").checked = false;
+    }
+    calculate();
+  });
+  calculate();
+}

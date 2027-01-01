@@ -170,6 +170,7 @@ with tempfile.TemporaryDirectory() as folder:
     template = Path(folder) / "ITNB_order.xlsx"
     w = Workbook()
     w.active.title = "발주서"
+    w.active.merge_cells("K21:L22")
     w.active["G20"] = "수량"
     w.active["C20"] = "상세내역"
     w.save(template)
