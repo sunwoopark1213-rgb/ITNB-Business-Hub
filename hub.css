@@ -131,3 +131,12 @@ summary small {
   margin: 6px 0 0 20px;
   font-weight: 400;
 }
+header a{color:#00695f;text-decoration:none}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #268a81;outline-offset:3px}
+@media(prefers-reduced-motion:no-preference){
+@keyframes reveal{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+section,details[open]>div{animation:reveal .25s ease-out}
+button,details{transition:transform .15s,box-shadow .15s}
+button:active{transform:scale(.98)}
+details:hover{box-shadow:0 5px 20px #18354e0d}
+}

@@ -1,3 +1,5 @@
+import operations as ops
+import time
 import os, secrets, sqlite3, json, webbrowser
 from datetime import date, timedelta
 from pathlib import Path
@@ -24,10 +26,26 @@ app.config.update(
     SECRET_KEY=secrets.token_hex(32),
     SESSION_COOKIE_NAME="hub_demo" if demo else "hub",
     SESSION_COOKIE_SAMESITE="Strict",
+    SESSION_REFRESH_EACH_REQUEST=False,
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
     MAX_CONTENT_LENGTH=LIMIT + 65536,
     TRUSTED_HOSTS=["127.0.0.1"],
 )
+# Optional TLS termination on the same machine. Do not trust client proxy headers.
+public_host = os.getenv("HUB_HTTPS_HOST", "").strip()
+if public_host:
+    import re
+
+    if demo or not re.fullmatch(r"[a-zA-Z0-9][A-Za-z0-9.-]*[A-Za-z0-9]", public_host):
+        raise RuntimeError(
+            "일반 모드에서 포트와 경로를 제외한 내부 서버 도메인을 지정하세요."
+        )
+    app.config.update(
+        TRUSTED_HOSTS=[public_host],
+        SESSION_COOKIE_SECURE=True,
+        SESSION_COOKIE_NAME="__Host-hub",
+        SESSION_COOKIE_PATH="/",
+    )
 archive = Archive(None if demo else os.getenv("HUB_NAS"))
 dbfile = home / ("demo.db" if demo else "hub.db")
 roles = ["관리자", "대표이사", "영업", "직원"]
@@ -82,6 +100,15 @@ schema = {
         "매입가": "money",
         "판매가": "money",
     },
+    "거래 원장": {
+        "사업": "project",
+        "유형": ["매출", "매입", "비용"],
+        "내역": "text",
+        "수량": "qty",
+        "단가": "money",
+        "거래일": "date",
+        "증빙번호": "text",
+    },
     "계정": {
         "아이디": "text",
         "이름": "text",
@@ -106,11 +133,14 @@ def insert(db, k, d):
 
 
 def init():
+    if dbfile.exists() and dbfile.stat().st_size:
+        ops.backup(dbfile, True)
     with connect() as db:
         db.executescript(
             """create table if not exists users(login text primary key,name text,pos text,role text,pw text,active integer default 1);
         create table if not exists records(id integer primary key,kind text,payload text,version integer default 1,deleted integer default 0);"""
         )
+        ops.upgrade(db)
         if demo and not db.execute("select 1 from users").fetchone():
             db.execute(
                 "insert into users values(?,?,?,?,?,1)",
@@ -141,32 +171,85 @@ def init():
                 seed("영업 기회", pid, "계약 연장", "고객 미팅", day(i + 1), "검토")
                 seed("견적", pid, "R760", i + 2, 4850000, 6200000)
                 seed("견적", pid, "메모리 64GB", 4, 150000, 220000)
+                if i:
+                    seed(
+                        "거래 원장",
+                        pid,
+                        "매입",
+                        "서버",
+                        i + 2,
+                        4850000,
+                        day(-i * 20),
+                        f"TEST-B{i}",
+                    )
+                    seed(
+                        "거래 원장",
+                        pid,
+                        "매출",
+                        "서버",
+                        i + 2,
+                        6200000,
+                        day(-i * 20),
+                        f"TEST-S{i}",
+                    )
+                    seed(
+                        "거래 원장",
+                        pid,
+                        "비용",
+                        "운송",
+                        1,
+                        180000,
+                        day(-i * 20),
+                        f"TEST-F{i}",
+                    )
+    if public_host:
+        with connect() as guard:
+            if not guard.execute(
+                "select 1 from users where role in ('관리자','대표이사') and active=1"
+            ).fetchone():
+                raise RuntimeError("로컬에서 최초 관리자를 등록하세요.")
     archive.start()
 
 
 @app.before_request
 def before():
+    if public_host and (
+        not request.is_secure or request.host.lower() != public_host.lower()
+    ):
+        abort(403)
     if request.method == "POST" and request.headers.get(
         "Origin"
     ) != request.host_url.rstrip("/"):
         abort(403)
     g.db = connect()
+    if request.method == "POST" and not request.path.startswith("/read/"):
+        g.db.execute("begin immediate")
     g.me = g.db.execute(
         "select * from users where active=1 and login=?", (session.get("user"),)
     ).fetchone()
     if request.path in ("/login", "/portal.css", "/portal.js"):
         return
-    if not g.me:
+    auth = g.db.execute(
+        "select * from auth where login=?", (session.get("user"),)
+    ).fetchone()
+    if not g.me or session.get("epoch") != (auth["epoch"] if auth else 0):
         return redirect("/login")
+    if (auth and auth["reset"]) and request.path not in ("/password", "/logout"):
+        return redirect("/password")
     g.admin = g.me["role"] in roles[:2]
-    g.sales = g.admin or g.me["role"] == "영업"
+    rights = json.loads(auth["access"]) if auth else {}
+    g.sales = g.admin or rights.get("sales", g.me["role"] == "영업")
+    g.ledger = g.admin or rights.get("ledger", g.me["role"] == "영업")
+    g.partner = g.admin or rights.get("partner", g.sales)
     g.menu = ["홈", "거래처", "프로젝트", "장비", "계약", "영업 기회", "자료 검색"]
     if g.sales:
         g.menu += ["매입 단가", "견적"]
+    if g.ledger:
+        g.menu += ["거래 원장"]
     if g.admin:
-        g.menu += ["경영 현황", "NAS 검색", "계정"]
-    if request.method == "POST":
-        g.db.execute("begin immediate")
+        g.menu += ["경영 현황", "계정", "운영 관리"] + (
+            ["NAS 검색"] if archive.folder else []
+        )
 
 
 @app.teardown_request
@@ -179,6 +262,13 @@ def close(error):
 def headers(r):
     r.headers.update(
         {
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "same-origin",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+        }
+    )
+    r.headers.update(
+        {
             "Cache-Control": "no-store",
             "X-Frame-Options": "DENY",
             "Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'",
@@ -189,18 +279,28 @@ def headers(r):
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    if request.method == "POST":
-        g.db.execute("begin immediate")
+
     first = not g.db.execute("select 1 from users").fetchone()
     if request.method == "POST":
         name = request.form.get("login", "").strip()
         pw = request.form.get("password", "")
-        if first and 1 <= len(name) <= 50 and 12 <= len(pw) <= 128:
+        g.db.execute("delete from attempts where ts<?", (int(time.time()) - 300,))
+        if (
+            g.db.execute(
+                "select count(*) from attempts where login=?", (name,)
+            ).fetchone()[0]
+            >= 6
+        ):
+            flash("로그인 시도가 많습니다. 5분 후 다시 시도하세요.", "error")
+            return (
+                render_template("portal.html", first=first, demo=demo, page="로그인"),
+                429,
+            )
+        if first and not public_host and 1 <= len(name) <= 50 and 12 <= len(pw) <= 128:
             g.db.execute(
                 "insert into users values(?,?,?,?,?,1)",
                 (name, name, "관리자", "관리자", generate_password_hash(pw)),
             )
-            g.db.commit()
         u = g.db.execute(
             "select pw from users where active=1 and login=?", (name,)
         ).fetchone()
@@ -208,7 +308,17 @@ def login():
             session.clear()
             session.permanent = True
             session["user"] = name
+            g.db.execute("insert or ignore into auth(login) values(?)", (name,))
+            session["epoch"] = g.db.execute(
+                "select epoch from auth where login=?", (name,)
+            ).fetchone()[0]
+            g.db.execute("delete from attempts where login=?", (name,))
+            ops.log(g.db, name, "로그인")
+            g.db.commit()
             return redirect("/")
+        g.db.execute("insert into attempts values(?,?)", (name[:128], int(time.time())))
+        ops.log(g.db, name[:128], "로그인 실패")
+        g.db.commit()
         flash(
             "아이디와 비밀번호를 확인하세요. 최초 비밀번호는 12~128자입니다.", "error"
         )
@@ -217,6 +327,8 @@ def login():
 
 @app.post("/logout")
 def logout():
+    ops.log(g.db, g.me["login"], "로그아웃")
+    g.db.commit()
     session.clear()
     return redirect("/login")
 
@@ -235,6 +347,7 @@ def search():
         .read_text(encoding="utf8")
         .replace('lang="ko"', 'lang="ko" data-parser="on"')
         .replace("connect-src 'none'", "connect-src 'self'")
+        .replace("로컬 전용", "사내 서버" if public_host else "로컬 전용")
         .replace("<header>", '<header><a href="/">← 홈</a>　')
     )
 
@@ -295,7 +408,7 @@ def save(k, rows):
     d = {}
     for label, t in schema[k].items():
         v = f.get(label, "").strip() if t != "password" else f.get(label, "")
-        if not v or len(v) > 128:
+        if not v or len(v) > 128 or any(ord(c) < 32 for c in v):
             raise ValueError(label + " 입력을 확인하세요.")
         if t in ("qty", "money", "project"):
             if not v.isdecimal() or not 1 <= int(v) <= (
@@ -310,6 +423,8 @@ def save(k, rows):
             raise ValueError(label + " 선택을 확인하세요.")
         d[label] = v
     if k == "계정":
+        if len(d["아이디"]) > 50:
+            raise ValueError("아이디는 최대 50자입니다.")
         if len(d["비밀번호"]) < 12:
             raise ValueError("비밀번호는 12자 이상 입력하세요.")
         g.db.execute(
@@ -325,8 +440,74 @@ def save(k, rows):
         return
     rid = int(f.get("id") or 0)
     old = next((x for x in rows[k] if x["id"] == rid), None)
+    if (
+        old
+        and k == "거래 원장"
+        and g.db.execute("select 1 from entries where record=?", (rid,)).fetchone()
+        and d["유형"] != old["유형"]
+    ):
+        raise ValueError("견적 연동 전표의 유형은 바꿀 수 없습니다.")
     if rid and not old:
         abort(403)
+    if k == "견적" and d["수량"] * max(d["매입가"], d["판매가"]) >= 10**15:
+        raise ValueError("Excel 금액 범위를 초과했습니다.")
+    if old and "사업" in d and old["사업"] != d["사업"]:
+        raise ValueError("기존 기록의 사업은 변경할 수 없습니다.")
+    if (
+        old
+        and k == "계약"
+        and any(x.get("이전번호") == rid for x in rows[k])
+        and d["상태"] != "갱신완료"
+    ):
+        raise ValueError("후속 계약이 있습니다. 갱신완료 상태를 유지하세요.")
+    if k in ("계약", "장비"):
+        previous = int(f.get("previous") or 0)
+        if old:
+            d.update({key: old[key] for key in ("이전번호", "교체완료") if key in old})
+        elif previous:
+            prior = next(
+                (x for x in rows[k] if x["id"] == previous and x["사업"] == d["사업"]),
+                None,
+            )
+            if not prior:
+                abort(403)
+            prior = prior.copy()
+            prior.pop("id")
+            version = prior.pop("version")
+            if version != int(f["version"]):
+                raise ValueError("원본 변경을 확인하세요.")
+            if k == "계약":
+                if (
+                    prior["상태"] == "갱신완료"
+                    or d["개시일"] <= prior["종료일"]
+                    or d["상태"] != "유효"
+                ):
+                    raise ValueError(
+                        "기존 종료일 이후 시작하는 유효 계약을 등록하세요."
+                    )
+                prior["상태"] = "갱신완료"
+            else:
+                if prior.get("교체완료") or d["설치일"] < prior["설치일"]:
+                    raise ValueError("교체 여부와 설치일을 확인하세요.")
+                prior["교체완료"] = True
+            d["이전번호"] = previous
+            ops.history(g.db, g.me["login"], previous, "기존")
+            g.db.execute(
+                "update records set payload=?,version=version+1 where id=?",
+                (json.dumps(prior), previous),
+            )
+            ops.history(
+                g.db, g.me["login"], previous, "갱신" if k == "계약" else "교체"
+            )
+    if k == "거래 원장":
+        if d["거래일"] > date.today().isoformat():
+            raise ValueError("실적은 오늘까지의 거래만 등록하세요.")
+        if any(
+            x["id"] != rid
+            and all(x[key] == d[key] for key in ("사업", "증빙번호", "유형", "내역"))
+            for x in rows[k]
+        ):
+            raise ValueError("같은 증빙과 내역이 이미 등록되어 있습니다.")
     if k == "거래처" and old and any(old[a] != d[a] for a in ("회사명", "구분")):
         raise ValueError("연결된 회사명과 구분은 변경할 수 없습니다.")
     if k == "계약" and d["종료일"] < d["개시일"]:
@@ -343,19 +524,23 @@ def save(k, rows):
     ):
         raise ValueError("이미 등록된 내역입니다.")
     if rid:
+        if old["version"] == 1:
+            ops.history(g.db, g.me["login"], rid, "변경 전")
         if not g.db.execute(
             "update records set payload=?, version=version+1 where id=? and version=?",
             (json.dumps(d), rid, f.get("version")),
         ).rowcount:
             raise ValueError("자료가 변경됐습니다. 다시 열어 주세요.")
     else:
-        insert(g.db, k, d)
+        rid = insert(g.db, k, d)
+    ops.history(g.db, g.me["login"], rid, "수정" if old else "등록")
+    return rid
 
 
 @app.route("/", methods=["GET", "POST"])
 def portal():
     page = request.args.get("page", "홈")
-    if page not in g.menu:
+    if page not in g.menu or page == "자료 검색":
         abort(403)
     rows = visible(data())
     opts = options(rows)
@@ -364,20 +549,34 @@ def portal():
         abort(403)
     project = next((x for x in rows["프로젝트"] if x["id"] == pid), None)
     if request.method == "POST":
-        if page not in schema or (page == "거래처" and not g.sales):
+        if page not in schema or (page == "거래처" and not g.partner):
             abort(403)
         try:
+            action = "수정" if request.form.get("id") else "등록"
+            subject = ""
             if "toggle" in request.form:
-                if page != "계정" or request.form["toggle"] == g.me["login"]:
+                if (
+                    page != "계정"
+                    or request.form["toggle"] == g.me["login"]
+                    or (demo and request.form["toggle"] == "demo")
+                ):
                     abort(403)
                 g.db.execute(
                     "update users set active=1-active where login=?",
                     (request.form["toggle"],),
                 )
+                subject = request.form["toggle"]
+                action = "상태 변경"
+                invalidate(subject)
             elif "remove" in request.form:
                 if page in ("거래처", "프로젝트", "계정"):
                     abort(403)
                 rid = int(request.form["remove"])
+                if page in ("장비", "계약") and any(
+                    x.get("이전번호") == rid or (x["id"] == rid and x.get("이전번호"))
+                    for x in rows[page]
+                ):
+                    raise ValueError("연결된 이력은 제외할 수 없습니다.")
                 if not any(x["id"] == rid for x in rows[page]):
                     abort(403)
                 if not g.db.execute(
@@ -385,8 +584,13 @@ def portal():
                     (rid, request.form["version"]),
                 ).rowcount:
                     raise ValueError("다시 조회하세요.")
+                action = "제외"
+                subject = rid
+                ops.history(g.db, g.me["login"], rid, action)
+                g.db.execute("delete from entries where record=?", (rid,))
             else:
-                save(page, rows)
+                subject = save(page, rows) or request.form.get("아이디", "")
+            ops.log(g.db, g.me["login"], page + " " + action, subject)
             g.db.commit()
             flash("변경 내용을 저장했습니다.")
             return redirect(request.full_path)
@@ -426,6 +630,10 @@ def portal():
                 + opts["project"].get(x.get("사업"), "")
             ).casefold()
         ]
+    if page == "거래 원장" and request.args.get("month"):
+        listing = [x for x in listing if x["거래일"][:7] == request.args["month"]]
+    if page == "장비":
+        listing.sort(key=lambda x: bool(x.get("교체완료")))
     if page == "매입 단가":
         listing.sort(key=lambda x: (x["모델·규격"].casefold(), x["매입가"]))
     matches = []
@@ -440,6 +648,8 @@ def portal():
                     break
     return render_template(
         "portal.html",
+        shared=bool(public_host),
+        **panel_data(rows, page, pid),
         page=page,
         rows=rows,
         listing=listing,
@@ -468,9 +678,13 @@ def quote(pid):
         abort(404)
     output = quotation(project, items)
     if request.method == "GET":
+        ops.log(g.db, g.me["login"], "견적 다운로드", pid)
+        g.db.commit()
         return send_file(output, as_attachment=True, download_name=f"ITNB-{pid}.xlsx")
     try:
         issues = compare(request.files["file"].read(), output)
+        ops.log(g.db, g.me["login"], f"견적 대조 {len(issues)}건 차이", pid)
+        g.db.commit()
         if issues:
             flash(f"불일치 {len(issues)}건 · " + " / ".join(issues[:6]), "error")
         else:
@@ -480,13 +694,275 @@ def quote(pid):
     return redirect("/?page=견적&pid=" + str(pid))
 
 
+def invalidate(login):
+    g.db.execute("insert or ignore into auth(login) values(?)", (login,))
+    g.db.execute("update auth set epoch=epoch+1 where login=?", (login,))
+
+
+@app.route("/password", methods=["GET", "POST"])
+def password():
+    if request.method == "POST":
+        f = request.form
+        name = g.me["login"]
+        pw = f.get("new", "")
+        if demo and name == "demo":
+            flash("기본 체험 계정은 비밀번호를 변경할 수 없습니다.", "error")
+        elif not check_password_hash(g.me["pw"], f.get("current", "")):
+            flash("현재 비밀번호를 확인하세요.", "error")
+        elif not 12 <= len(pw) <= 128 or pw != f.get("again") or pw == f["current"]:
+            flash("다른 비밀번호를 12~128자로 두 번 입력하세요.", "error")
+        else:
+            invalidate(name)
+            g.db.execute(
+                "update users set pw=? where login=?",
+                (generate_password_hash(pw), name),
+            )
+            g.db.execute("update auth set reset=0 where login=?", (name,))
+            ops.log(g.db, name, "비밀번호 변경")
+            g.db.commit()
+            session.clear()
+            flash("변경된 비밀번호로 로그인하세요.")
+            return redirect("/login")
+    return render_template("portal.html", page="비밀번호", demo=demo)
+
+
+@app.post("/permissions")
+def permissions():
+    if not g.admin:
+        abort(403)
+    f = request.form
+    name = f["login"]
+    if name == g.me["login"] or (demo and name == "demo"):
+        abort(403)
+    user = g.db.execute("select * from users where login=?", (name,)).fetchone()
+    if not user:
+        abort(404)
+    invalidate(name)
+    if f.get("mode") == "reset":
+        pw = f["temp"]
+        if not 12 <= len(pw) <= 128:
+            abort(400)
+        g.db.execute(
+            "update users set pw=? where login=?", (generate_password_hash(pw), name)
+        )
+        g.db.execute("update auth set reset=1 where login=?", (name,))
+        g.db.execute("delete from attempts where login=?", (name,))
+        action = "임시 비밀번호 발급"
+    else:
+        if f["role"] not in roles or f["pos"] not in positions:
+            abort(400)
+        rights = {key: key in f for key in ("partner", "sales", "ledger")}
+        g.db.execute(
+            "update users set role=?,pos=? where login=?", (f["role"], f["pos"], name)
+        )
+        g.db.execute(
+            "update auth set access=? where login=?", (json.dumps(rights), name)
+        )
+        action = (
+            "권한 변경 " + f["role"] + " " + ",".join(k for k in rights if rights[k])
+        )
+    ops.log(g.db, g.me["login"], action, name)
+    g.db.commit()
+    flash("저장했습니다. 해당 사용자는 다시 로그인해야 합니다.")
+    return redirect("/?page=계정")
+
+
+@app.post("/backup")
+def backup():
+    if not g.admin:
+        abort(403)
+    g.db.rollback()
+    try:
+        result = ops.backup(dbfile)
+        ops.log(g.db, g.me["login"], "수동 백업", result.name)
+        g.db.commit()
+        flash("백업 완료 · " + result.name)
+    except (OSError, sqlite3.Error, ValueError):
+        flash("저장 공간과 백업 경로를 확인하세요.", "error")
+    return redirect("/?page=운영 관리")
+
+
+def panel_data(rows, page, pid):
+    month = request.args.get("month", "")
+    total, actual, monthly = ops.finance(rows, month, pid)
+    extra = dict(
+        total=total,
+        actual=actual,
+        monthly=monthly,
+        month=month,
+        roles=roles,
+        positions=positions,
+    )
+    if page == "계정":
+        extra["rights"] = {
+            x["login"]: json.loads(x["access"])
+            for x in g.db.execute("select * from auth")
+        }
+    if page == "운영 관리":
+        folder = home / (dbfile.stem + "-backups")
+        extra.update(
+            events=g.db.execute(
+                "select * from audit order by id desc limit 200"
+            ).fetchall(),
+            backups=sorted([p.name for p in folder.glob("*.db")], reverse=True),
+            folder=folder,
+        )
+    if page in schema and page != "계정":
+        allowed = {r["id"] for r in rows[page]}
+        history = {}
+        for r in g.db.execute(
+            "select * from revisions where rid in (select id from records where kind=?) order by id desc",
+            (page,),
+        ):
+            if r["rid"] in allowed:
+                history.setdefault(r["rid"], []).append(
+                    (r["stamp"], r["actor"], r["action"], json.loads(r["payload"]))
+                )
+        extra["history"] = history
+    return extra
+
+
+@app.post("/post/<int:pid>")
+def post_items(pid):
+    if not (g.sales and g.ledger):
+        abort(403)
+    rows = visible(data())
+    side = request.form["side"]
+    items = [x for x in rows["견적"] if x["사업"] == pid]
+    if not items or side not in ("매입", "매출"):
+        abort(403)
+    ref = request.form["ref"].strip()
+    try:
+        day = date.fromisoformat(request.form["day"])
+        if any(
+            x["사업"] == pid and x["유형"] == side and x["증빙번호"] == ref
+            for x in rows["거래 원장"]
+        ):
+            raise ValueError("이미 사용한 증빙번호입니다. 기존 거래를 확인하세요.")
+        if not ref or len(ref) > 80 or day > date.today():
+            raise ValueError("증빙번호와 거래일을 확인하세요.")
+        if request.form.get("versions") != ",".join(
+            f'{x["id"]}.{x["version"]}' for x in items
+        ):
+            raise ValueError("견적이 변경됐습니다. 최신 값을 확인하세요.")
+        for x in items:
+            rid = insert(
+                g.db,
+                "거래 원장",
+                dict(
+                    사업=pid,
+                    유형=side,
+                    내역=x["모델·규격"],
+                    수량=x["수량"],
+                    단가=x["매입가" if side == "매입" else "판매가"],
+                    거래일=str(day),
+                    증빙번호=ref,
+                ),
+            )
+            g.db.execute("insert into entries values(?,?,?)", (x["id"], side, rid))
+            ops.history(g.db, g.me["login"], rid, "견적 반영")
+        ops.log(g.db, g.me["login"], side + " 반영", pid)
+        g.db.commit()
+        flash(f"{side} {len(items)}건을 거래 원장에 저장했습니다.")
+        return redirect(f"/?page=거래 원장&pid={pid}")
+    except (sqlite3.IntegrityError, ValueError) as e:
+        g.db.rollback()
+        flash(
+            (
+                "이미 반영된 품목이 있습니다. 중복 저장하지 않았습니다."
+                if isinstance(e, sqlite3.IntegrityError)
+                else str(e)
+            ),
+            "error",
+        )
+        return redirect(f"/?page=견적&pid={pid}")
+
+
+@app.post("/forms/<int:pid>")
+def forms_route(pid):
+    import forms
+
+    if not g.sales:
+        abort(403)
+    rows = visible(data())
+    items = [x for x in rows["견적"] if x["사업"] == pid]
+    if not items:
+        abort(404)
+    mode = request.form["mode"]
+    if mode not in ("order", "custom", "매입가", "판매가"):
+        abort(400)
+    try:
+        if mode in ("order", "custom"):
+            if mode == "order":
+                supplier = request.form["supplier"]
+                if supplier not in options(rows)["공급사"]:
+                    raise ValueError("공급사를 먼저 선택하세요.")
+                result = forms.order(home / "ITNB_order.xlsx", items, supplier)
+            else:
+                project = next(x for x in rows["프로젝트"] if x["id"] == pid)
+                result = forms.custom(home / "ITNB_quote.xlsx", project, items)
+            ops.log(g.db, g.me["login"], mode + " 양식 출력", pid)
+            g.db.commit()
+            return send_file(
+                result, as_attachment=True, download_name=f"{mode}-{pid}.xlsx"
+            )
+        issues = forms.external(request.files["external"], items, mode)
+        if issues:
+            flash(
+                f"불일치·확인 필요 {len(issues)}건 · " + " / ".join(issues[:6]), "error"
+            )
+        else:
+            flash(
+                "품목, 수량, 단가가 일치합니다. 문서 전체 합계와 계약 조건은 별도 확인하세요."
+            )
+        ops.log(g.db, g.me["login"], f"외부 문서 대조 {len(issues)}건 차이", pid)
+        g.db.commit()
+    except FileNotFoundError:
+        flash("사용자 홈의 .itnb-hub 폴더에 해당 양식 파일을 넣어 주세요.", "error")
+    except Exception as e:
+        flash(
+            (
+                str(e)
+                if isinstance(e, ValueError) and mode in ("order", "custom") and str(e)
+                else "지원 양식과 표 제목, 파일 상태를 확인하세요."
+            ),
+            "error",
+        )
+    return redirect(f"/?page=견적&pid={pid}")
+
+
+@app.errorhandler(400)
+@app.errorhandler(403)
+@app.errorhandler(404)
+@app.errorhandler(413)
+def problem(error):
+    msg = {
+        400: "요청한 항목을 확인해 주세요.",
+        403: "권한이 없거나 요청 주소가 다릅니다.",
+        404: "대상을 찾을 수 없습니다.",
+        413: "파일 크기를 12 MiB 이하로 줄여 주세요.",
+    }[error.code]
+    return (
+        f'<meta charset="utf-8"><link rel="stylesheet" href="/portal.css"><main class="login"><section><h2>{msg}</h2><a href="/">홈으로 이동</a></section></main>',
+        error.code,
+    )
+
+
 if __name__ == "__main__":
     from waitress import serve
     from threading import Timer
 
     init()
+    ops.schedule(dbfile)
     port = 8766 if demo else 8765
     url = f"http://127.0.0.1:{port}/"
     print(url)
-    Timer(1, webbrowser.open, args=[url]).start()
-    serve(app, host="127.0.0.1", port=port, max_request_body_size=LIMIT + 65536)
+    if not public_host:
+        Timer(1, webbrowser.open, args=[url]).start()
+    serve(
+        app,
+        host="127.0.0.1",
+        port=port,
+        url_scheme="https" if public_host else "http",
+        max_request_body_size=LIMIT + 65536,
+    )

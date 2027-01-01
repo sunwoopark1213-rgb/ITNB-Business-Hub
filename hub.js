@@ -4,6 +4,9 @@ const parser = document.documentElement.dataset.parser === "on";
 if (parser)
   el("guide").textContent =
     "고객사 폴더가 모인 상위 폴더를 선택하세요. 이 PC의 Python에서 XLSX·DOCX·PDF를 읽고 브라우저에서 TXT·CSV를 읽습니다.";
+if (parser && location.protocol==="https:") {
+ el("guide").textContent="선택한 폴더의 XLSX·DOCX·PDF 파일이 사내 서버로 전송됩니다. 공유가 허용된 폴더만 선택하세요. TXT·CSV는 브라우저에서 읽습니다.";
+}
 const samples = [
   ["한솔금융/서버 증설/장비 견적서.csv", "Dell PowerEdge R760,10대,5000000"],
   ["한솔금융/서버 증설/검수확인서.txt", "서버 R760 10대 설치 및 검수 완료"],

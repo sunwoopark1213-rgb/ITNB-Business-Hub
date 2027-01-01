@@ -38,6 +38,11 @@ with tempfile.TemporaryDirectory() as tmp:
         for name, v in [("모델·규격", "서버"), ("수량", "2"), ("매입가", "800")]:
             t.fill(f'[name="{name}"]', v)
         t.fill("#margin", "20")
+        t.fill("#extra", "80")
+        t.fill("#discount", "10")
+        assert t.input_value('[name="판매가"]') == "990"
+        t.fill("#extra", "0")
+        t.fill("#discount", "0")
         assert t.input_value('[name="판매가"]') == "1000"
         t.click("#editor button:text-is('저장')")
         t.wait_for_selector(".message")
@@ -52,6 +57,10 @@ with tempfile.TemporaryDirectory() as tmp:
         t.set_input_files("input[type=file]", path)
         t.click("button:text-is('견적 검증')")
         assert "D3" in t.inner_text(".error")
+        t.on("dialog", lambda box: box.accept())
+        t.fill(".post [name=ref]", "UAT-001")
+        t.click(".post button")
+        t.wait_for_selector("text=UAT-001")
         t.click("nav a:text-is('자료 검색')")
         t.click("text=R760")
         assert t.locator("details").count() == 2

@@ -1,0 +1,65 @@
+{% macro field_picker(values,current,name) %}
+<select name="{{name}}">{% for v in values %}<option {{'selected' if current==v}}>{{v}}</option>{% endfor %}</select>
+{% endmacro %}
+{% macro chart(vals,label) %}
+{% set scale=[1,vals.매입,vals.매출,vals.비용]|max %}
+<div class="bars">{% for k in ['매출','매입','비용'] %}<div><span>{{k}}</span><progress aria-label="{{label}} {{k}}" value="{{vals[k]}}" max="{{scale}}"></progress><strong>{{money(vals[k])}}</strong></div>{% endfor %}</div>
+{% endmacro %}
+{% if page=='비밀번호' %}
+<section><form method="post" class="narrow">
+<label>현재 또는 임시 비밀번호<input type="password" name="current" autocomplete="current-password" required></label>
+<label>새 비밀번호 · 12~128자<input type="password" name="new" minlength="12" maxlength="128" autocomplete="new-password" required></label>
+<label>새 비밀번호 다시 입력<input type="password" name="again" autocomplete="new-password" required></label>
+<button>변경 후 다시 로그인</button></form></section>
+{% elif page=='계정' %}
+<section><h2>계정별 권한 및 비밀번호 초기화</h2>
+<p>관리자와 대표이사는 모든 권한이 있습니다. 직원과 영업은 담당 프로젝트에만 접근합니다. 저장하면 해당 계정의 기존 로그인이 종료됩니다.</p>
+{% for u in rows['계정'] if u.아이디!=g.me.login and not (demo and u.아이디=='demo') %}
+<details><summary>{{u.이름}} · {{u.아이디}} · {{u.권한}}</summary>
+<form class="tools" action="/permissions" method="post"><input type="hidden" name="login" value="{{u.아이디}}">
+{{field_picker(positions,u.직급,'pos')}} {{field_picker(roles,u.권한,'role')}}
+{% for k,label in [('partner','거래처 편집'),('sales','단가·견적'),('ledger','거래 원장')] %}<label><input type="checkbox" name="{{k}}" {{'checked' if rights.get(u.아이디,{}).get(k,u.권한=='영업')}}>{{label}}</label>{% endfor %}
+<button>권한 저장</button></form>
+<form class="tools" action="/permissions" method="post"><input type="hidden" name="login" value="{{u.아이디}}"><input name="temp" type="password" minlength="12" maxlength="128" required placeholder="임시 비밀번호 12자 이상" autocomplete="new-password"><button name="mode" value="reset">다음 로그인 시 변경 요청</button></form></details>
+{% else %}다른 계정을 등록하면 이곳에서 권한을 조정할 수 있습니다.{% endfor %}</section>
+{% elif page=='운영 관리' %}
+<section><h2>데이터 백업</h2><p>실행 중 하루 한 번 자동 보관 · 최근 14개 유지. 복원 전 서버를 종료하고 restore.bat을 실행하세요.</p>
+<code>{{folder}}</code><form action="/backup" method="post"><button>지금 백업</button></form>
+<details><summary>저장된 백업 {{backups|length}}개</summary>{% for file in backups %}<p>{{file}}</p>{% endfor %}</details></section>
+<section><h2>최근 활동 · 최대 200건</h2><div class="scroll"><table><tr><th>일시</th><th>계정</th><th>작업</th><th>대상</th></tr>
+{% for e in events %}<tr><td>{{e.stamp}}</td><td>{{e.actor}}</td><td>{{e.event}}</td><td>{{e.subject}}</td></tr>{% endfor %}</table></div></section>
+{% elif page=='홈' %}
+{% if pid %}
+<section><h2>사업 진행 단계</h2><div class="pipeline">
+{% for phase in ['영업','견적','수주','납품','완료','보류'] %}<span class="{{'selected' if phase==project.단계}}">{{phase}}</span>{% endfor %}</div>
+<p>담당 {{project.담당계정}}　·　예정일 {{project.예정일}}</p><a href="{{url_for('portal',page='프로젝트',q=project.사업명)}}">진행 단계 수정 →</a></section>
+{% else %}
+<div class="split"><section><h2>사업 단계별 현황</h2>
+{% for phase in ['영업','견적','수주','납품','완료','보류'] %}{% set count=rows['프로젝트']|selectattr('단계','eq',phase)|list|length %}
+<a class="stage" href="{{url_for('portal',page='프로젝트',q=phase)}}"><span>{{phase}}</span><progress max="{{[1,rows['프로젝트']|length]|max}}" value="{{count}}"></progress>{{count}}건</a>{% endfor %}</section>
+<section><h2>다음 영업 활동</h2>
+{% for x in rows['영업 기회']|sort(attribute='예정일') if x.상태 in ['검토','제안'] %}<a class="row" href="{{link('영업 기회',x.사업)}}"><span>{{x.제안명}} · {{x.다음활동}}<small class="sub">{{opts.project[x.사업]}}</small></span><mark>{{x.예정일}}</mark></a>{% else %}<a href="{{link('영업 기회')}}">활동 등록하기 →</a>{% endfor %}</section></div>
+{% endif %}{% endif %}
+{% if g.ledger and page in ['경영 현황','거래 원장','홈'] %}
+<section><small>ACTUALS　 /　 {{month or '누적'}}</small><h2>등록 실적 · 부가세 제외</h2>
+<form class="tools" method="get"><input type="hidden" name="page" value="{{page}}">{% if pid %}<input type="hidden" name="pid" value="{{pid}}">{% endif %}<input aria-label="조회 월" type="month" name="month" value="{{month}}"><button>월별 조회</button><a href="{{link(page,pid)}}">전체 기간</a></form>
+<div class="split"><div>{{chart(total,'실적')}}</div><div class="balance">프로젝트 이익<b>{{money(total.이익)}}</b>매출 − 매입 − 등록 비용</div></div>
+{% if page=='경영 현황' %}<h3>사업별 이익</h3>{% for id,v in actual.items() %}<a class="row" href="{{url_for('portal',page='거래 원장',pid=id,month=month)}}">{{opts.project[id]}}<b>{{money(v.이익)}}</b></a>{% endfor %}
+<h3>월별 추이</h3><div class="scroll"><table><tr><th>기간</th><th>매출</th><th>매입</th><th>비용</th><th>이익</th></tr>{% for m,v in monthly %}<tr><td>{{m}}</td>{% for value in v.values() %}<td>{{money(value)}}</td>{% endfor %}</tr>{% endfor %}</table></div>{% endif %}</section>
+{% endif %}
+{% if page=='견적' and pid %}
+{% set lines=rows['견적']|selectattr('사업','eq',pid)|list %}
+{% if lines %}
+<section><h2>외부 문서와 품목 대조</h2><p>모델·규격, 수량, 단가 열이 있는 Excel 첫 활성 시트, Word 표 또는 CSV를 선택하세요. 금액 열이 있으면 곱셈도 검사합니다.</p>
+<form class="tools" action="/forms/{{pid}}" method="post" enctype="multipart/form-data"><input required type="file" name="external" accept=".csv,.docx,.xlsx"><select name="mode"><option>판매가</option><option>매입가</option></select><button>외부 문서 대조</button></form>
+<details><summary>사내 양식으로 출력</summary>
+<p>개인 PC에 설치한 ITNB_quote.xlsx 또는 ITNB_order.xlsx를 사용합니다. 발주서는 매입가를 사용하며 두 품목까지 지원합니다.</p>
+<form method="post" action="/forms/{{pid}}" class="tools"><button name="mode" value="custom">사내 견적서</button><select name="supplier"><option value="">공급사 선택</option>{% for v in opts.공급사 %}<option>{{v}}</option>{% endfor %}</select><button name="mode" value="order">발주서 초안</button></form></details></section>
+{% if g.ledger %}<section><h2>실제 거래로 등록</h2><p>증빙을 확인한 뒤 이 프로젝트의 전체 견적 {{lines|length}}개 품목을 한 번씩 반영합니다. 일부 거래는 거래 원장에 직접 입력하세요.</p>
+<form class="tools post" method="post" action="/post/{{pid}}"><input type="hidden" name="versions" value="{% for x in lines %}{{x.id}}.{{x.version}}{{',' if not loop.last}}{% endfor %}"><select name="side"><option>매입</option><option>매출</option></select><input name="day" type="date" value="{{today}}" max="{{today}}" required><input name="ref" required maxlength="80" placeholder="증빙번호"><button>거래 원장에 반영</button></form></section>{% endif %}
+{% endif %}{% endif %}
+{% if page=='영업 기회' %}<section><h2>영업 단계와 결과</h2><div class="pipeline">{% for state in ['검토','제안','성공','종료'] %}<span>{{state}} {{listing|selectattr('상태','eq',state)|list|length}}건</span>{% endfor %}</div></section>{% endif %}
+{% if page=='매입 단가' and listing %}
+<section><h2>규격별 단가 추이</h2>{% for model,group in listing|groupby('모델·규격') %}
+<details {{'open' if loop.first}}><summary>{{model}} · 최저 {{money(group|map(attribute='매입가')|min)}}</summary>
+{% for r in group|sort(attribute='기준일',reverse=true) %}<div class="stage"><span>{{r.기준일}} · {{r.공급사}}</span><progress value="{{r.매입가}}" max="{{group|map(attribute='매입가')|max}}"></progress><b>{{money(r.매입가)}}</b></div>{% endfor %}</details>{% endfor %}</section>{% endif %}

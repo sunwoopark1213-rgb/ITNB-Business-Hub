@@ -3,7 +3,8 @@ const editor = $("#editor"),
   form = $("#editor form");
 function edit(row = {}) {
   form.reset();
-  for (const key of ["id", "version"]) form.elements.namedItem(key).value = "";
+  for (const key of ["id", "version", "previous"])
+    form.elements.namedItem(key).value = "";
 
   for (const [key, value] of Object.entries(row)) {
     const field = form.elements.namedItem(key);
@@ -15,6 +16,7 @@ function edit(row = {}) {
     else if (field) field.readOnly = false;
   }
   if ($("#margin")) $("#estimate").textContent = "";
+  if ($("#discount")) $("#discount").dataset.base = row["판매가"] || "";
   editor.showModal();
 }
 $("#add")?.addEventListener("click", () => edit());
@@ -38,12 +40,23 @@ if ($("#margin")) {
     f["매입가"].dispatchEvent(new Event("input", { bubbles: true }));
   };
   form.oninput = (e) => {
-    const cost = Number(f["매입가"].value),
+    const discount = $("#discount"),
+      cost = Number(f["매입가"].value) + Number($("#extra").value),
       rate = $("#margin");
-    if (e.target === f["판매가"]) rate.value = "";
+    if (e.target === f["판매가"]) {
+      rate.value = "";
+      discount.value = "";
+      discount.dataset.base = e.target.value;
+    }
     if (rate.value && rate.validity.valid && cost)
-      f["판매가"].value = Math.ceil(
+      discount.dataset.base = Math.ceil(
         (cost * 1000) / (1000 - Math.round(rate.value * 10)),
+      );
+    if (discount.dataset.base && discount.validity.valid)
+      f["판매가"].value = Math.round(
+        (Number(discount.dataset.base) *
+          (1000 - Math.round(discount.value * 10))) /
+          1000,
       );
     const price = Number(f["판매가"].value);
     $("#estimate").textContent = price
@@ -55,7 +68,36 @@ if ($("#margin")) {
       : "";
   };
 }
+document.querySelectorAll(".duplicate").forEach(
+  (b) =>
+    (b.onclick = () => {
+      let row = JSON.parse(b.dataset.row);
+      row.previous = row.id;
+      delete row.id;
+      if (row.계약명) {
+        row.상태 = "유효";
+        row.개시일 = "";
+        row.종료일 = "";
+      } else {
+        row.시리얼 = "";
+        row.설치일 = "";
+      }
+      edit(row);
+    }),
+);
+document
+  .querySelectorAll(".post")
+  .forEach(
+    (f) =>
+      (f.onsubmit = () =>
+        confirm(
+          "전체 견적 품목을 실제 " + f.elements.side.value + "으로 등록할까요?",
+        )),
+  );
 const tips = {
+  "거래 원장":
+    "증빙을 확인한 매입, 매출과 비용을 부가세 제외 금액으로 등록합니다.",
+  "운영 관리": "백업 상태와 로그인·변경 내역을 확인합니다.",
   홈: "갱신할 계약과 진행 중인 프로젝트를 확인하세요.",
   거래처:
     "고객사와 공급사를 먼저 등록합니다. 직원은 등록된 목록을 조회할 수 있습니다.",
@@ -78,6 +120,7 @@ let i = -1;
 function show(n) {
   links.forEach((a) => a.classList.remove("focus"));
   i = n;
+  $("#prev").hidden = n <= 0;
   if (!guide.open) guide.show();
   const a = links[n];
   if (a) {
@@ -107,6 +150,7 @@ $("#tour").onclick = () => {
 };
 $("#next").onclick = () => (i === links.length - 1 ? stop() : show(i + 1));
 $("#stop").onclick = stop;
+$("#prev").onclick = () => show(Math.max(0, i - 1));
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && guide.open) stop();
 });
