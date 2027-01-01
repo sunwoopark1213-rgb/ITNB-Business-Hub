@@ -1,0 +1,133 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  background: #f4f7fb;
+  color: #172c45;
+  margin: 0;
+  font:
+    15px/1.6 system-ui,
+    sans-serif;
+}
+header {
+  padding: 18px 6%;
+  background: white;
+  border-bottom: 1px solid #dee5ec;
+  font-weight: 600;
+}
+header b {
+  letter-spacing: -1px;
+  color: #1752c2;
+  font-size: 21px;
+  margin-right: 6px;
+}
+header span {
+  float: right;
+  color: #087769;
+  font-size: 13px;
+  margin-top: 6px;
+}
+main {
+  max-width: 960px;
+  margin: 32px auto;
+  padding: 0 16px;
+}
+section {
+  padding: clamp(20px, 4vw, 42px);
+  background:
+    radial-gradient(circle at 95% 0, #126978, transparent 50%), #102c51;
+  color: white;
+  border-radius: 20px;
+}
+small {
+  letter-spacing: 3px;
+  color: #7aebdc;
+  font-weight: 700;
+}
+h1 {
+  font-size: clamp(21px, 4vw, 32px);
+  margin: 8px 0 22px;
+  letter-spacing: -1px;
+}
+input,
+button,
+select {
+  font: inherit;
+  border: 1px solid #d6e1ec;
+  border-radius: 10px;
+  background: white;
+  padding: 8px 13px;
+  color: inherit;
+  max-width: 100%;
+}
+input {
+  width: 100%;
+  padding: 16px;
+  color: #143152;
+}
+button,
+select,
+summary {
+  cursor: pointer;
+}
+button:hover,
+select:hover {
+  border-color: #2189de;
+}
+#examples {
+  margin-top: 14px;
+  font-size: 13px;
+  color: #c2dbef;
+}
+#examples button {
+  background: #ffffff12;
+  border-color: #ffffff33;
+  padding: 4px 12px;
+  border-radius: 30px;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 24px;
+  font-size: 14px;
+}
+strong {
+  margin-right: auto;
+  font-size: 17px;
+}
+#choose {
+  background: #1659cc;
+  color: white;
+}
+p {
+  font-size: 14px;
+  color: #526781;
+}
+details {
+  background: white;
+  margin: 8px 0;
+  border: 1px solid #dee7f1;
+  border-radius: 12px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+summary {
+  font-weight: 650;
+}
+summary span {
+  font-size: 12px;
+  color: #10645b;
+  background: #e3f7f1;
+  padding: 4px 8px;
+  margin-right: 10px;
+  border-radius: 6px;
+}
+summary small {
+  display: block;
+  letter-spacing: 0;
+  color: #64748b;
+  margin: 6px 0 0 20px;
+  font-weight: 400;
+}
