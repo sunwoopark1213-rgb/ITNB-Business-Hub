@@ -11,7 +11,25 @@
 <button>시작하기 →</button></form><p>{{'체험용 DB입니다. 실제 자료를 입력하지 마세요.' if demo else '이 PC에서 사용할 관리자를 처음 한 번 등록하세요.' if first else '이 PC에 등록한 계정으로 접속하세요.'}}</p></section></main>
 {% else %}
 <aside><strong>ITNB <em>Hub</em></strong>
-<nav>{% for k in g.menu %}<a data-index="{{loop.index}}" class="{{'active' if page==k}}" href="{{link(k)}}">{{k}}</a>{% endfor %}</nav>
+{% set icons = {
+'홈':'M3 10 12 3l9 7v11h-6v-7H9v7H3Z',
+'거래처':'M3 21V4h12v17m0-12h6v12H2m5-13h1m3 0h1m-5 4h1m3 0h1m-5 9v-5h4v5',
+'프로젝트':'M2 7V5q0-1 1-1h6l3 3h9q1 0 1 1v11H2V7Zm0 3h20',
+'장비':'M3 4h18v6H3Zm0 10h18v6H3ZM7 7h1m-1 10h1',
+'계약':'M5 21V3h10l4 4v14Zm9-18v5h5M9 12h6m-6 4h4',
+'영업 기회':'M3 18l7-7 4 4 7-9m-6 0h6v6',
+'자료 검색':'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6',
+'매입 단가':'M3 3h9l10 10-9 9L3 12Zm6 5a1 1 0 1 1-2 0 1 1 0 1 1 2 0Z',
+'견적':'M5 3h14v18H5ZM8 7h8M9 12h.2m5.8 0h.2M9 16h.2m5.8 0h.2',
+'거래 원장':'M4 18V5q0-2 2-2h14v18H6a2 2 0 0 1 0-4h14M9 8h6m-6 4h4',
+'경영 현황':'M3 3v18h18M8 16v-4m5 4V6m5 10V9',
+'계정':'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 7 0 0 1 16 0',
+'운영 관리':'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm6 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
+'NAS 검색':'M3 6h18v12H3Zm4 8h1m4 0h5'
+} %}
+<nav aria-label="업무 메뉴">{% for k in g.menu %}
+<a data-index="{{loop.index}}" class="{{'active' if page==k}}" {% if page==k %}aria-current="page"{% endif %} href="{{link(k)}}"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="{{icons.get(k,'')}}"/></svg>{{k}}</a>
+{% endfor %}</nav>
 <button class="quiet" id="tour">사용법 둘러보기</button></aside>
 <main><header><span>{{'● 체험 모드' if demo else '● 사내 서버' if shared else '● 로컬 전용'}}　/　{{today}}</span>
 <form method="post" action="/logout"><a href="/password">비밀번호</a>　{{g.me.name}} · {{g.me.role}}　<button class="quiet">로그아웃</button></form></header>

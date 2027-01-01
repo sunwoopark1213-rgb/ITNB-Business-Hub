@@ -283,3 +283,28 @@ document.addEventListener("submit", async (event) => {
     delete target.dataset.busy;
   }
 });
+
+// Keep the navigation still. Animate only the first visible groups on a new menu.
+function revealMenu() {
+  const active = document.querySelector("nav [aria-current]");
+  if (active) active.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      !Element.prototype.animate || location.hash ||
+      performance.getEntriesByType("navigation")[0]?.type !== "navigate") return;
+  const from = document.referrer && new URL(document.referrer);
+  if (from && from.origin === location.origin && from.pathname === location.pathname &&
+      from.searchParams.get("page") === new URLSearchParams(location.search).get("page")) return;
+  const groups = document.querySelectorAll(
+    "main > :is(h1,section,.tools,.practice,.hint), main > :is(.cards,.split) > *"
+  );
+  let index = 0;
+  for (const group of groups) {
+    if (index === 7 || group.getBoundingClientRect().top >= innerHeight) break;
+    if (!group.offsetHeight) continue;
+    group.animate([
+      {opacity: 0.3, transform: "translateY(9px)"},
+      {opacity: 1, transform: "translateY(0)"}
+    ], {duration: 220, delay: index++ * 24, easing: "cubic-bezier(.22,.8,.28,1)", fill: "backwards"});
+  }
+}
+revealMenu();
