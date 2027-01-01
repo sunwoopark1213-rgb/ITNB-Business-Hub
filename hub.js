@@ -1,5 +1,9 @@
 "use strict";
 const el = (id) => document.getElementById(id);
+const parser = document.documentElement.dataset.parser === "on";
+if (parser)
+  el("guide").textContent =
+    "고객사 폴더가 모인 상위 폴더를 선택하세요. 이 PC의 Python에서 XLSX·DOCX·PDF를 읽고 브라우저에서 TXT·CSV를 읽습니다.";
 const samples = [
   ["한솔금융/서버 증설/장비 견적서.csv", "Dell PowerEdge R760,10대,5000000"],
   ["한솔금융/서버 증설/검수확인서.txt", "서버 R760 10대 설치 및 검수 완료"],
@@ -12,7 +16,7 @@ let docs = [],
   generation = 0,
   notice = "";
 const norm = (s) => s.normalize("NFC").toLowerCase();
-function record(path, body) {
+function record(path, body, note = "") {
   const parts = path.split("/");
   const name = parts.pop();
   const project = parts.slice(0, 2).join(" / ") || "최상위 폴더";
@@ -20,7 +24,15 @@ function record(path, body) {
     ["견적", "발주", "검수", "납품", "계약", "제안"].find((k) =>
       name.includes(k),
     ) || "기타";
-  return { name, path, project, kind, body, index: norm(path + " " + body) };
+  return {
+    note,
+    name,
+    path,
+    project,
+    kind,
+    body,
+    index: norm(path + " " + body),
+  };
 }
 function load(rows, label, message = "") {
   docs = rows;
@@ -71,7 +83,10 @@ function render(extend = false) {
     const pos = Math.max(0, ...terms.map((t) => norm(d.body).indexOf(t)));
     box.append(
       title,
-      node("p", d.path),
+      node(
+        "p",
+        d.path + " · " + (d.note || (d.body ? "본문 검색" : "경로 검색")),
+      ),
       node(
         "div",
         d.body
@@ -104,8 +119,37 @@ el("folder").onchange = async (e) => {
     const path = f.webkitRelativePath.split("/").slice(1).join("/");
     if (path.split("/").some((p) => /^(\.|~\$|@eaDir|#recycle)/i.test(p)))
       continue;
-    let body = "";
-    if (/\.(txt|csv)$/i.test(path) && f.size <= Math.min(remaining, 524288)) {
+    let body = "",
+      note = "";
+    const ext = f.name.split(".").pop().toLowerCase();
+    el("status").textContent =
+      "자료 확인 중 " + (rows.length + 1) + " / " + files.length;
+    if (["xlsx", "docx", "pdf"].includes(ext)) {
+      if (!parser) note = "본문 검색은 start.bat으로 실행하세요";
+      else if (f.size > 12 * 1024 * 1024) note = "12 MiB 초과";
+      else if (remaining <= 0) note = "본문 검색 용량 초과";
+      else
+        try {
+          const res = await fetch("/read/" + ext, {
+            method: "POST",
+            body: f,
+            signal: AbortSignal.timeout(30000),
+          });
+          if (!res.ok) throw Error();
+          const result = await res.json();
+          body = result.body.slice(0, Math.floor(remaining / 2));
+          remaining -= body.length * 2;
+          if (!result.body) note = "읽을 수 있는 텍스트 없음";
+          else if (result.partial || body.length < result.body.length)
+            note = "일부 본문 검색";
+        } catch {
+          failed++;
+          note = "본문 읽기 실패 · 암호, 파일 상태 또는 서버를 확인하세요";
+        }
+    } else if (
+      /\.(txt|csv)$/i.test(path) &&
+      f.size <= Math.min(remaining, 524288)
+    ) {
       remaining -= f.size;
       try {
         const bytes = await f.arrayBuffer();
@@ -119,12 +163,15 @@ el("folder").onchange = async (e) => {
       }
     }
     if (token !== generation) return;
-    rows.push(record(path, body));
+    rows.push(record(path, body, note));
   }
   load(
     rows,
     "내 폴더 · " + files[0].webkitRelativePath.split("/")[0],
-    failed ? "본문 읽기 실패 " + failed + "건 · " : "",
+    "본문 검색 가능 " +
+      rows.filter((r) => r.body).length +
+      "건 · " +
+      (failed ? "읽기 실패 " + failed + "건 · " : ""),
   );
 };
 el("query").oninput = () => render();
