@@ -682,3 +682,105 @@ button[hidden] {
     max-height: 70vh;
   }
 }
+.startbox {
+  border-left: 4px solid #159588;
+  background: linear-gradient(115deg, #fff 60%, #ecfaf8);
+  scroll-margin-top: 15px;
+}
+.startbox h2 {
+  margin: 7px 0;
+}
+.path {
+  display: flex;
+  gap: 5px;
+  margin: 14px 0 20px;
+}
+.path span {
+  flex: 1;
+  padding: 10px 4px;
+  border-radius: 8px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 650;
+  color: #597185;
+  background: #ecf1f6;
+}
+.path .done {
+  color: #086c64;
+  background: #d9f2ec;
+}
+.path .now {
+  background: #126f6b;
+  color: white;
+}
+.startbox .tools {
+  align-items: center;
+}
+.startbox .tools label {
+  margin: 0;
+}
+.startbox .tools:has(label) button {
+  align-self: flex-end;
+}
+.startbox .row {
+  gap: 8px;
+}
+#quick {
+  margin: 16px 0;
+}
+#guide[open] {
+  display: flex;
+  flex-direction: column;
+}
+#quick {
+  order: 1;
+}
+#guide .tools {
+  order: 2;
+  margin-top: 0;
+}
+#guide h2 {
+  margin: 8px 0 0;
+}
+#guide p {
+  margin: 10px 0;
+}
+#review {
+  max-height: 300px;
+  margin-bottom: 14px;
+}
+[hidden] {
+  display: none !important;
+}
+@media (max-width: 500px) {
+  .path span {
+    font-size: 12px;
+  }
+  .startbox .tools > * {
+    max-width: 100%;
+  }
+  .startbox .tools label {
+    width: 100%;
+  }
+  .startbox .row b {
+    font-size: 16px;
+  }
+}
+.hint {
+  border-left: 3px solid #12a68e;
+  padding: 6px 14px;
+  color: #335566;
+}
+#quick button {
+  width: 100%;
+}
+#guide .tools button {
+  font-size: 13px;
+}
+#guide .tools #next {
+  background: #e7f4f3;
+  color: #115a58;
+}
+#settle form label input {
+  max-width: 100%;
+}

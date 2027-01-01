@@ -1,3 +1,4 @@
+import workflow
 import operations as ops
 import time
 import os, secrets, sqlite3, json, webbrowser
@@ -141,6 +142,7 @@ def init():
         create table if not exists records(id integer primary key,kind text,payload text,version integer default 1,deleted integer default 0);"""
         )
         ops.upgrade(db)
+        workflow.setup(db)
         if demo and not db.execute("select 1 from users").fetchone():
             db.execute(
                 "insert into users values(?,?,?,?,?,1)",
@@ -402,8 +404,8 @@ def options(rows):
     return opts
 
 
-def save(k, rows):
-    f = request.form
+def save(k, rows, fields=None):
+    f = fields if fields is not None else request.form
     opts = options(rows)
     d = {}
     for label, t in schema[k].items():
@@ -451,6 +453,16 @@ def save(k, rows):
         abort(403)
     if k == "견적" and d["수량"] * max(d["매입가"], d["판매가"]) >= 10**15:
         raise ValueError("Excel 금액 범위를 초과했습니다.")
+    if old and k == "프로젝트":
+        if old.get("실습"):
+            d["실습"] = True
+        if (
+            old["고객사"] != d["고객사"]
+            and g.db.execute(
+                "select 1 from dispatch where pid=? and void=0", (rid,)
+            ).fetchone()
+        ):
+            raise ValueError("납품된 프로젝트의 고객사는 바꿀 수 없습니다.")
     if old and "사업" in d and old["사업"] != d["사업"]:
         raise ValueError("기존 기록의 사업은 변경할 수 없습니다.")
     if (
@@ -593,6 +605,8 @@ def portal():
             ops.log(g.db, g.me["login"], page + " " + action, subject)
             g.db.commit()
             flash("변경 내용을 저장했습니다.")
+            if page == "프로젝트" and action == "등록":
+                return redirect("/?pid=" + str(subject))
             return redirect(request.full_path)
         except (ValueError, sqlite3.IntegrityError) as e:
             g.db.rollback()
@@ -650,6 +664,7 @@ def portal():
         "portal.html",
         shared=bool(public_host),
         **panel_data(rows, page, pid),
+        **workflow.context(rows, opts, page, pid),
         page=page,
         rows=rows,
         listing=listing,
@@ -947,6 +962,9 @@ def problem(error):
         error.code,
     )
 
+
+app.config["DEMO"] = demo
+workflow.install(app, lambda: visible(data()), options, schema, save, insert)
 
 if __name__ == "__main__":
     from waitress import serve

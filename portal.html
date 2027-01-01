@@ -25,12 +25,14 @@
 {% for dy in [72,36,0] %}<g transform="translate(0 {{dy}})"><path d="M60 77 196 13 335 77 198 142Z" fill="url(#glass)" stroke="#c0fff8" stroke-opacity=".8"/><path d="M60 77v7l138 66 137-66v-7l-137 65Z" fill="#96fff8" opacity=".32"/></g>{% endfor %}
 <path d="M132 78l66 30 66-31m-98-15 31 15 35-16" stroke="#f0ffff" stroke-width="4" stroke-linecap="round"/>
 </svg></section>
+{% include "workflow.html" %}
 <div class="cards">{% for k in ['프로젝트','장비','계약','영업 기회'] %}<a href="{{link(k)}}">{{k}}<b>{{(rows[k]|rejectattr('교체완료')|list|length) if k=='장비' else rows[k]|length}}</b></a>{% endfor %}</div>
 <div class="split"><section><h2>프로젝트 현황</h2>{% for x in rows['프로젝트'][:8] %}<a class="row" href="{{link('홈',x.id)}}"><span>{{opts.project[x.id]}}</span><mark>{{x.단계}}</mark></a>{% else %}<p>고객사를 등록하고 프로젝트를 만들어 보세요.</p><a href="{{link('거래처')}}">거래처 보기 →</a>{% endfor %}</section>
 <section><h2>유지보수 갱신 알림</h2>{% for days,x in due[:8] %}<a class="row" href="{{link('계약',x.사업)}}">{{opts.project[x.사업]}} · {{x.계약명}}<mark>{{'만료' if days<0 else 'D-'+days|string}}</mark></a>{% else %}<p>예정된 만료가 없습니다.</p>{% endfor %}</section></div>
-{% else %}<h1>{{page}}</h1>{% endif %}
+{% else %}<h1>{{'사업 진행' if project and page=='홈' else page}}</h1>{% endif %}
 {% if project %}<section id="project"><small>{{project.고객사}}　/　{{project.단계}}</small><h2>{{project.사업명}}</h2><div class="tools">
-{% for k in ['장비','계약','영업 기회','견적','거래 원장'] if k in g.menu %}<a class="quiet" href="{{link(k,pid)}}">{{k}} {{rows[k]|selectattr("사업","eq",pid)|list|length}}</a>{% endfor %}<a href="{{link(page)}}">전체 보기</a></div></section>{% endif %}
+{% for k in ['장비','계약','영업 기회','견적','거래 원장'] if k in g.menu %}<a class="quiet" href="{{link(k,pid)}}">{{k}} {{rows[k]|selectattr("사업","eq",pid)|list|length}}</a>{% endfor %}<a href="{{link(page)}}">전체 보기</a>{% if page!='홈' %}<a href="{{link('홈',pid)}}#settle">사업 진행 화면 →</a>{% endif %}</div></section>{% endif %}
+{% if page!='홈' or project %}{% include "workflow.html" %}{% endif %}
 {% if page!='견적' %}{% include 'panels.html' %}{% endif %}
 {% if page=='경영 현황' or (page=='견적' and pid) %}
 <section><h2>견적 기준 예상 손익</h2><p>부가세와 부대비용을 제외한 예상 금액입니다. 실제 매출과 구분해 주세요.</p>
@@ -44,7 +46,6 @@
 <form method="post" action="/quote/{{pid}}" enctype="multipart/form-data"><input type="file" name="file" accept=".xlsx" required><button>견적 검증</button></form>
 {% else %}<p>프로젝트를 선택하고 품목을 등록하면 다운로드할 수 있습니다.</p>{% for id,name in opts.project.items() %}<a class="row" href="{{link(page,id)}}">{{name}} →</a>{% endfor %}{% endif %}</section>
 {% endif %}
-{% if demo and page=="홈" and not project %}<details class="practice"><summary>첫 실습　·　견적서 만들고 검증하기</summary><p>① 프로젝트에서 사업명을 선택해 견적을 여세요.　② Excel을 내려받고 수량 한 칸을 바꿔 저장하세요.　③ 파일을 올려 견적 검증을 누르고 불일치 셀을 확인하세요.</p>{% if rows['프로젝트'] and g.sales %}<a href="{{link('견적',rows['프로젝트'][0].id)}}">예제 견적 열기 →</a>{% endif %}</details>{% endif %}
 {% if fields or page=='NAS 검색' %}
 {% if page=='NAS 검색' %}<section>{{status}} · 최대 100건 표시</section>{% endif %}
 {% if page=='매입 단가' %}<p>모델·규격별로 낮은 가격부터 표시합니다. 기준일과 보증 조건을 함께 확인하세요.</p>{% endif %}
@@ -53,7 +54,7 @@
 {% if fields and (page!='거래처' or g.partner) %}<button type="button" id="add">＋ {{page}} 등록</button>{% endif %}</form>
 {% if fields %}
 <section><div class="scroll"><table><thead><tr>{% for k in fields if k!='비밀번호' %}<th>{{k}}</th>{% endfor %}<th>관리</th></tr></thead>
-<tbody>{% for x in listing %}<tr>{% for k,t in fields.items() if k!='비밀번호' %}<td>{% if t=='project' %}<a href="{{link('홈',x[k])}}">{{opts.project[x[k]]}}</a>{% elif t=='money' %}{{money(x[k])}}{% elif k=='사업명' %}<a href="{{link('홈',x.id)}}">{{x[k]}} →</a>{% else %}{{x[k]}}{% endif %}</td>{% endfor %}
+<tbody>{% for x in listing %}<tr>{% for k,t in fields.items() if k!='비밀번호' %}<td>{% if t=='project' %}<a href="{{link('홈',x[k])}}">{{opts.project[x[k]]}}</a>{% elif t=='money' %}{{money(x[k])}}{% elif k=='회사명' and x.구분=='고객사' %}<a href="{{url_for('portal',page='거래처',customer=x[k])}}">{{x[k]}} →</a>{% elif k=='사업명' %}<a href="{{link('홈',x.id)}}">{{x[k]}} →</a>{% else %}{{x[k]}}{% endif %}</td>{% endfor %}
 <td><form method="post" class="actions">{% if page=='계정' %}{% if x.아이디!=g.me.login %}<button class="quiet" name="toggle" value="{{x.아이디}}">{{'중지' if x.활성 else '재활성화'}}</button>{% endif %}
 {% elif page!='거래처' or g.partner %}<button type="button" class="quiet edit" data-row="{{x|tojson|forceescape}}">수정</button>{% if page not in ('거래처','프로젝트') %}<input type="hidden" name="version" value="{{x.version}}"><button class="quiet remove" name="remove" value="{{x.id}}">제외</button>{% endif %}{% endif %}</form>
 {% if page!='계정' %}
@@ -74,5 +75,5 @@
 {% else %}{% for path,body in matches %}<section><strong>{{path}}</strong><p>{{body}}</p></section>{% else %}<p>검색 결과가 없습니다.</p>{% endfor %}{% endif %}
 {% endif %}
 {% if page=='견적' %}{% include 'panels.html' %}{% endif %}
-<dialog id="guide"><small>ITNB GUIDE</small><h2></h2><p></p><div class="tools"><button id="stop" class="quiet">닫기</button><button id="prev" class="quiet">이전</button><button id="next">사용법 둘러보기</button></div></dialog>
+<dialog id="guide">{% if demo and g.sales and g.ledger %}<form id="quick" action="/practice" method="post"><button>서버 2대 납품 실습 시작 →</button></form>{% endif %}<small>ITNB GUIDE</small><h2></h2><p></p><div class="tools"><button id="stop" class="quiet">닫기</button><button id="prev" class="quiet">이전</button><button id="next">사용법 둘러보기</button></div></dialog>
 <script src="/portal.js" data-user="{{g.me.login}}" data-home="{{'yes' if page=='홈' and not pid else 'no'}}"></script></main>{% endif %}</html>

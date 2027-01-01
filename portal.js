@@ -28,7 +28,14 @@ document
   .querySelectorAll(".remove")
   .forEach(
     (b) =>
-      (b.onclick = () => confirm("선택한 내역을 목록과 집계에서 제외할까요?")),
+      (b.onclick = () =>
+        confirm(
+          b.value === "입금 취소"
+            ? "이 입금을 취소하고 잔액에 다시 더할까요? 같은 번호는 다시 사용할 수 없습니다."
+            : b.value === "취소"
+              ? "납품과 청구 기록을 함께 취소할까요?"
+              : "선택한 내역을 목록과 집계에서 제외할까요?",
+        )),
   );
 if ($("#margin")) {
   const f = form.elements;
@@ -120,6 +127,7 @@ let i = -1;
 function show(n) {
   links.forEach((a) => a.classList.remove("focus"));
   i = n;
+  if ($("#quick")) $("#quick").hidden = n >= 0;
   $("#prev").hidden = n <= 0;
   if (!guide.open) guide.show();
   const a = links[n];
@@ -129,13 +137,19 @@ function show(n) {
   }
   $("#guide h2").textContent = a
     ? n + 1 + " / " + links.length + "　" + a.textContent
-    : "처음 오셨나요?";
+    : $("#quick")
+      ? "서버 두 대를 판매해 볼까요?"
+      : "처음 오셨나요?";
   $("#guide p").textContent = a
     ? tips[a.textContent]
-    : "업무 메뉴를 순서대로 살펴보세요. 언제든 사용법 둘러보기로 다시 시작할 수 있습니다.";
+    : $("#quick")
+      ? "연습용 견적이 준비돼 있어요. 아래 실습을 누르면 납품, 청구, 입금 순서로 안내합니다. 실제 고객에게 발송되는 문서는 없습니다."
+      : "처음엔 홈의 업무 안내를 따라 한 건을 처리해 보세요. 메뉴마다 어떤 일을 하는지 살펴보려면 아래 ‘사용법 둘러보기’를 누르세요.";
   $("#next").textContent =
     n === links.length - 1 ? "완료" : a ? "다음" : "사용법 둘러보기";
-  $("#next").focus({ preventScroll: true });
+  (n < 0 && $("#quick") ? $("#quick button") : $("#next")).focus({
+    preventScroll: true,
+  });
 }
 function stop() {
   links.forEach((a) => a.classList.remove("focus"));
@@ -154,8 +168,77 @@ $("#prev").onclick = () => show(Math.max(0, i - 1));
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && guide.open) stop();
 });
+if ($("#quick")) $("#quick").onsubmit = stop;
 if (document.currentScript.dataset.home === "yes") {
   try {
     if (!localStorage.getItem(key)) show(-1);
   } catch {}
+}
+if (location.hash === "#new" && editor && $("#add")) {
+  stop();
+  edit();
+  history.replaceState(null, "", location.pathname + location.search);
+}
+document.querySelectorAll(".lead").forEach(
+  (b) =>
+    (b.onclick = () =>
+      edit({
+        사업: b.dataset.pid,
+        제안명: b.dataset.title,
+        다음활동: b.dataset.reason,
+        상태: "검토",
+      })),
+);
+const batch = $("#batch");
+if (batch) {
+  const report = $("#report"),
+    review = $("#review"),
+    commit = $("#commit");
+  function clearPreview() {
+    commit.hidden = true;
+    review.replaceChildren();
+    report.textContent = "";
+    commit.elements.namedItem("confirm").value = "";
+  }
+  batch.onchange = clearPreview;
+  batch.onsubmit = async (e) => {
+    e.preventDefault();
+    clearPreview();
+    const body = new FormData(batch);
+    batch.querySelector("button").disabled = true;
+    batch.querySelector("input").disabled = true;
+    report.textContent = "행별 필수값과 중복을 확인하고 있어요.";
+    try {
+      const response = await fetch(batch.action, { method: "POST", body });
+      if (response.redirected) throw Error("로그인 상태를 확인하세요.");
+      const d = await response.json();
+      if (!response.ok) throw Error(d.error || "파일을 확인하세요.");
+      const table = document.createElement("table");
+      [d.keys, ...d.preview].forEach((row, i) => {
+        const tr = table.insertRow();
+        row.forEach((value) => {
+          const cell = document.createElement(i ? "td" : "th");
+          cell.textContent = value;
+          tr.append(cell);
+        });
+      });
+      review.append(table);
+      commit.elements.namedItem("confirm").value = d.token;
+      commit.hidden = false;
+      report.textContent =
+        d.preview.length +
+        "건을 확인했습니다. 아래 저장을 누르면 반영됩니다. (10분 이내)";
+    } catch (err) {
+      report.textContent =
+        err instanceof SyntaxError
+          ? "파일 크기와 연결을 확인해 주세요."
+          : err.message;
+    } finally {
+      batch.querySelector("input").disabled = false;
+      batch.querySelector("button").disabled = false;
+    }
+  };
+  commit.onsubmit = () => {
+    commit.querySelector("button").disabled = true;
+  };
 }
