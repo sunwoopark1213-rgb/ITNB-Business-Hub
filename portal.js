@@ -242,3 +242,44 @@ if (batch) {
     commit.querySelector("button").disabled = true;
   };
 }
+
+// Keep the active form in memory on contention. Never replay a payment automatically.
+document.addEventListener("submit", async (event) => {
+  const target = event.target;
+  if (event.defaultPrevented || !target.matches("#settle form, #editor form, form.post")) return;
+  event.preventDefault();
+  if (target.dataset.busy) return;
+  const fields = new FormData(target, event.submitter);
+  target.dataset.busy = "1";
+  let message = target.querySelector("[data-status]");
+  if (!message) {
+    message = document.createElement("p");
+    message.dataset.status = "1";
+    message.setAttribute("role", "alert");
+    target.append(message);
+  }
+  message.textContent = "저장 중입니다…";
+  try {
+    const result = await fetch(target.getAttribute("action") || location.href, {
+      headers: {"X-Hub-Form": "1"}, method: "POST", body: fields
+    });
+    if (result.status === 503) {
+      message.textContent = "저장소가 응답하지 않습니다. 입력값을 유지했어요. 처리 내역을 확인한 뒤 다시 시도하세요.";
+      return;
+    }
+    if (result.headers.get("Content-Type")?.includes("application/json")) {
+      const next = new URL((await result.json()).next, location.origin);
+      if (next.origin === location.origin) {
+        location.assign(next.href);
+        return;
+      }
+    }
+    const html = await result.text();
+    const error = new DOMParser().parseFromString(html, "text/html").querySelector(".error,main h2");
+    message.textContent = error?.textContent || "권한과 입력 내용을 확인하세요.";
+  } catch {
+    message.textContent = "연결이 끊겼습니다. 중복 등록을 피하려면 처리 내역을 먼저 확인하세요.";
+  } finally {
+    delete target.dataset.busy;
+  }
+});

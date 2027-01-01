@@ -23,9 +23,11 @@
 <form class="tools" action="/permissions" method="post"><input type="hidden" name="login" value="{{u.아이디}}"><input name="temp" type="password" minlength="12" maxlength="128" required placeholder="임시 비밀번호 12자 이상" autocomplete="new-password"><button name="mode" value="reset">다음 로그인 시 변경 요청</button></form></details>
 {% else %}다른 계정을 등록하면 이곳에서 권한을 조정할 수 있습니다.{% endfor %}</section>
 {% elif page=='운영 관리' %}
-<section><h2>데이터 백업</h2><p>실행 중 하루 한 번 자동 보관 · 최근 14개 유지. 복원 전 서버를 종료하고 restore.bat을 실행하세요.</p>
+<section><h2>데이터 백업 · {{engine}}</h2>{% if backup_error %}<mark>자동 백업 실패 · {{backup_error}} · 서버 로그를 확인하세요.</mark>{% endif %}<p>실행 중 하루 한 번 자동 보관 · 최근 14개 유지. 서버 중지 후 {{ "pg_restore로 새 DB에 복원하세요." if engine=="PostgreSQL" else "restore.bat으로 복원하세요." }}</p>
 <code>{{folder}}</code><form action="/backup" method="post"><button>지금 백업</button></form>
 <details><summary>저장된 백업 {{backups|length}}개</summary>{% for file in backups %}<p>{{file}}</p>{% endfor %}</details></section>
+<section><h2>제외 기록 복구</h2><p>장비 · 계약 · 매입 단가 · 영업 기회 · 견적 중 최근 번호 50건입니다. 거래 원장은 증빙을 확인한 뒤 직접 정정하세요.</p>
+{% for x in removed %}<form class="row" method="post" action="/recover/{{x.id}}"><input type="hidden" name="version" value="{{x.version}}">#{{x.id}} · {{x.kind}} · {{x.label}}<button>복구</button></form>{% else %}복구할 기록이 없습니다.{% endfor %}</section>
 <section><h2>최근 활동 · 최대 200건</h2><div class="scroll"><table><tr><th>일시</th><th>계정</th><th>작업</th><th>대상</th></tr>
 {% for e in events %}<tr><td>{{e.stamp}}</td><td>{{e.actor}}</td><td>{{e.event}}</td><td>{{e.subject}}</td></tr>{% endfor %}</table></div></section>
 {% elif page=='홈' %}

@@ -1,0 +1,23 @@
+[Unit]
+Description=ITNB Business Hub
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+User=itnb
+Group=itnb
+WorkingDirectory=/opt/itnb
+EnvironmentFile=/etc/itnb.env
+ExecStartPre=/usr/bin/test -n ${HUB_DATABASE_URL}
+ExecStartPre=/usr/bin/test -n ${HUB_HTTPS_HOST}
+ExecStart=/opt/itnb/.venv/bin/python /opt/itnb/app.py
+Restart=on-failure
+RestartSec=10
+UMask=0077
+StateDirectory=itnb
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

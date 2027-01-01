@@ -24,37 +24,125 @@ def setup(db):
     create table if not exists receipts(
     id integer primary key,dispatch integer,received text,amount integer,reference text,unique(dispatch,reference));
     create table if not exists reversed_receipts(receipt integer primary key,actor text,stamp text default current_timestamp);
-    create unique index if not exists current_dispatch on dispatch(pid) where void=0;
+    drop index if exists current_dispatch;
+    create index if not exists active_dispatch on dispatch(pid,void);
+    create index if not exists visible_kind on records(deleted,kind,id);
+    create index if not exists revision_record on revisions(rid,id);
+    create table if not exists invoices(id integer primary key,dispatch integer not null,billed text not null,due text not null,amount integer not null check(amount>0));
+    create index if not exists invoice_doc on invoices(dispatch);
     """)
 
 
-def balances(projects):
-    out = {}
-    for row in g.db.execute("select * from dispatch where void=0"):
-        if row["pid"] not in projects:
-            continue
-        d = dict(row)
+def frozen(pid):
+    return bool(
+        g.db.execute("select 1 from dispatch where pid=? and void=0", (pid,)).fetchone()
+    )
+
+
+def sales(rows, pid, skip=0):
+    return sum(
+        x["수량"] * x["단가"]
+        for x in rows["거래 원장"]
+        if x["사업"] == pid and x["유형"] == "매출" and x["id"] != skip
+    )
+
+
+def limit_sales(rows, pid, amount, skip, quote=None):
+    docs = shipments([pid])
+    if not docs:
+        return
+    total = sum(d["net"] for d in docs)
+    if quote and (remaining(quote, docs) or amount != total):
+        raise ValueError(
+            "전체 납품과 견적이 일치해야 합니다. 분할 매출은 원장에서 등록하세요."
+        )
+    if sales(rows, pid, skip) + amount > total:
+        raise ValueError("누적 매출이 납품 공급가액을 초과합니다.")
+
+
+def remaining(lines, docs):
+    available = {x["id"]: dict(x) for x in lines}
+    for d in docs:
+        if any("qid" not in item for item in d["items"]):
+            if [(x["모델·규격"], x["수량"], x["판매가"]) for x in lines] != [
+                (x["모델·규격"], x["수량"], x["판매가"]) for x in d["items"]
+            ]:
+                raise ValueError("기존 납품과 견적 불일치 · 관리자 검토 필요")
+            return []
+        for x in d["items"]:
+            item = available.get(x["qid"])
+            if (
+                not item
+                or item["모델·규격"] != x["모델·규격"]
+                or item["판매가"] != x["판매가"]
+                or item["수량"] < x["수량"]
+            ):
+                raise ValueError("납품 내역과 견적 불일치")
+            item["수량"] -= x["수량"]
+    return [v for v in available.values() if v["수량"]]
+
+
+def shipments(projects):
+    if not projects:
+        return []
+    single = len(projects) == 1
+    args = (next(iter(projects)),) if single else ()
+    scope = " from dispatch where void=0" + (" and pid=?" if single else "")
+    docs = {
+        r["id"]: dict(r, payments=[], bills=[])
+        for r in g.db.execute("select *" + scope + " order by id desc", args)
+        if r["pid"] in projects
+    }
+    if not docs:
+        return []
+    for key, table, clause in [
+        (
+            "payments",
+            "receipts",
+            " and id not in (select receipt from reversed_receipts)",
+        ),
+        ("bills", "invoices", ""),
+    ]:
+        for r in g.db.execute(
+            "select * from "
+            + table
+            + " where dispatch in (select id"
+            + scope
+            + ")"
+            + clause
+            + " order by id",
+            args,
+        ):
+            if r["dispatch"] in docs:
+                docs[r["dispatch"]][key].append(dict(r))
+    for d in docs.values():
         d["items"] = json.loads(d["items"])
         d["net"] = sum(x["수량"] * x["판매가"] for x in d["items"])
         d["gross"] = d["net"] + (d["net"] + 5) // 10
-        d["payments"] = list(
-            g.db.execute(
-                "select * from receipts where dispatch=? and id not in (select receipt from reversed_receipts) order by received,id",
-                (d["id"],),
-            )
-        )
-        d["left"] = d["gross"] - sum(x["amount"] for x in d["payments"])
+        if d["billed"] and not d["bills"]:
+            d["bills"] = [
+                dict(id=0, billed=d["billed"], due=d["due"], amount=d["gross"])
+            ]
+        d["unbilled"] = d["gross"] - sum(x["amount"] for x in d["bills"])
+        paid = sum(x["amount"] for x in d["payments"])
+        d["left"] = d["gross"] - paid
+        d["open"] = d["left"] - d["unbilled"]
+        late = False
+        for bill in d["bills"]:
+            bill["left"] = max(0, bill["amount"] - paid)
+            paid = max(0, paid - bill["amount"])
+            if bill["left"] and bill["due"] < str(date.today()):
+                late = True
         d["state"] = (
-            "미청구"
-            if not d["billed"]
-            else (
-                "입금 완료"
-                if not d["left"]
-                else "기한 경과" if d["due"] < date.today().isoformat() else "미수"
-            )
+            "기한 경과"
+            if late
+            else "미청구" if d["unbilled"] else "미수" if d["left"] else "입금 완료"
         )
-        out[d["pid"]] = d
-    return out
+    return list(docs.values())
+
+
+def balances(projects):
+    return {d["pid"]: d for d in reversed(shipments(projects))}
 
 
 def suggestions(rows):
@@ -82,7 +170,34 @@ def suggestions(rows):
 
 def context(rows, opts, page, pid):
     projects = opts["project"]
-    due = balances(projects) if g.ledger else {}
+    docs = shipments([pid] if pid else projects) if g.ledger else []
+    due = {}
+    missing = {}
+    for d in docs:
+        k = d["pid"]
+        agg = due.setdefault(k, dict(left=0, state="입금 완료", net=0))
+        agg["left"] += d["left"]
+        agg["net"] += d["net"]
+        if d["left"]:
+            agg["state"] = "미정산"
+    totals = defaultdict(int)
+    for x in rows["거래 원장"]:
+        if x["유형"] == "매출":
+            totals[x["사업"]] += x["수량"] * x["단가"]
+    for k, d in due.items():
+        if totals[k] != d["net"]:
+            missing[k] = d["net"] - totals[k]
+    current = next(
+        (d for d in docs if d["id"] == request.args.get("doc", type=int)),
+        docs[0] if docs else None,
+    )
+    warning = ""
+    available = []
+    if pid and g.sales:
+        try:
+            available = remaining([x for x in rows["견적"] if x["사업"] == pid], docs)
+        except ValueError as exc:
+            warning = str(exc)
     customer = request.args.get("customer", "") if page == "거래처" else ""
     selected = {p["id"] for p in rows["프로젝트"] if p["고객사"] == customer}
     customer_rows = (
@@ -102,6 +217,11 @@ def context(rows, opts, page, pid):
                 changes.append((a, b, (a["매입가"] / b["매입가"] - 1) * 100))
     return dict(
         balances=due,
+        shipments=docs,
+        current=current,
+        missing=missing,
+        available=available,
+        warning=warning,
         customer=customer,
         selected=selected,
         customer_rows=customer_rows,
@@ -266,13 +386,16 @@ def install(app, read, options, schema, save, insert):
             preview = []
             for i, d in inputs:
                 try:
-                    save(kind, rows, MultiDict(d))
+                    rid = save(kind, rows, MultiDict(d))
                 except ValueError as e:
                     raise ValueError(f"{i}행 · {e}") from e
                 preview.append(
                     [opts["project"][int(d[k])] if k == "사업" else d[k] for k in keys]
                 )
-                rows = read()
+                saved = g.db.execute(
+                    "select payload from records where id=?", (rid,)
+                ).fetchone()
+                rows[kind].append(dict(json.loads(saved[0]), id=rid, version=1))
             if token:
                 record(kind + " 일괄 등록", len(inputs))
                 flash(f"{len(inputs)}건을 저장했습니다.")
@@ -305,7 +428,8 @@ def install(app, read, options, schema, save, insert):
         if not g.ledger:
             abort(403)
         rows, p = project(pid)
-        d = balances([pid]).get(pid)
+        docs = shipments([pid])
+        d = next((x for x in docs if str(x["id"]) == request.form.get("doc")), None)
         f = request.form
         action = f["action"]
         today = date.today()
@@ -314,14 +438,38 @@ def install(app, read, options, schema, save, insert):
                 if not g.sales:
                     abort(403)
                 items = [r for r in rows["견적"] if r["사업"] == pid]
-                if not items or d:
-                    raise ValueError("납품 상태를 다시 확인하세요.")
-                versions = ",".join(f'{x["id"]}.{x["version"]}' for x in items)
-                if versions != f["versions"]:
-                    raise ValueError("견적이 변경됐습니다. 다시 확인하세요.")
-                lines = [
-                    {k: r[k] for k in ("모델·규격", "수량", "판매가")} for r in items
-                ]
+                if not items:
+                    raise ValueError("견적을 확인하세요.")
+                avail = remaining(items, docs)
+                versions = ",".join(f'{x["id"]}.{x["version"]}' for x in avail)
+                if (
+                    not avail
+                    or versions != f["versions"]
+                    or (docs and str(docs[0]["id"]) != f.get("latest"))
+                ):
+                    raise ValueError("납품 또는 견적이 변경됐습니다. 다시 확인하세요.")
+                lines = []
+                for x in avail:
+                    n = int(f.get("qty" + str(x["id"]), x["수량"]))
+                    if not 0 <= n <= x["수량"]:
+                        raise ValueError("남은 납품 수량을 확인하세요.")
+                    if n:
+                        lines.append(
+                            {
+                                "qid": x["id"],
+                                "수량": n,
+                                "판매가": x["판매가"],
+                                "모델·규격": x["모델·규격"],
+                            }
+                        )
+                if not lines:
+                    raise ValueError("한 개 이상 선택하세요.")
+                if sales(rows, pid) > sum(v["net"] for v in docs) + sum(
+                    x["수량"] * x["판매가"] for x in lines
+                ):
+                    raise ValueError(
+                        "기존 매출이 납품액을 초과합니다. 원장을 확인하세요."
+                    )
                 day = date.fromisoformat(f["day"])
                 if day > today:
                     raise ValueError("납품일은 오늘까지 입력하세요.")
@@ -331,20 +479,38 @@ def install(app, read, options, schema, save, insert):
                 )
             elif not d or str(d["id"]) != f["doc"]:
                 raise ValueError("기록이 변경됐습니다. 다시 확인하세요.")
-            elif action == "청구" and not d["billed"]:
+            elif action == "청구" and d["unbilled"]:
                 day = date.fromisoformat(f["day"])
                 deadline = date.fromisoformat(f["due"])
+                amount = int(f.get("bill_amount", d["unbilled"]))
+                if (
+                    (d["bills"] and f.get("revision") != str(len(d["bills"])))
+                    or not 1 <= amount <= d["unbilled"]
+                    or (d["bills"] and str(day) < d["bills"][-1]["billed"])
+                ):
+                    raise ValueError("청구 잔액 또는 날짜를 확인하세요.")
                 if not d["delivered"] <= str(day) <= str(today) or deadline < day:
                     raise ValueError("납품일, 청구일, 입금 기한의 순서를 확인하세요.")
                 g.db.execute(
-                    "update dispatch set billed=?,due=? where id=?",
+                    "insert into invoices(dispatch,billed,due,amount) values(?,?,?,?)",
+                    (d["id"], str(day), str(deadline), amount),
+                )
+                g.db.execute(
+                    "update dispatch set billed=coalesce(billed,?),due=coalesce(due,?) where id=?",
                     (str(day), str(deadline), d["id"]),
                 )
             elif action == "입금" and d["billed"]:
                 amount = int(f["amount"])
                 ref = f["reference"].strip()
+                received = date.fromisoformat(f["day"]).isoformat()
                 if (
-                    not 1 <= amount <= d["left"]
+                    not 1
+                    <= amount
+                    <= min(
+                        d["open"],
+                        sum(b["amount"] for b in d["bills"] if b["billed"] <= received)
+                        - sum(r["amount"] for r in d["payments"]),
+                    )
                     or not 1 <= len(ref) <= 80
                     or not d["billed"]
                     <= str(date.fromisoformat(f["day"]))
@@ -353,7 +519,7 @@ def install(app, read, options, schema, save, insert):
                     raise ValueError("입금일, 입금번호 및 남은 금액을 확인하세요.")
                 if not g.db.execute(
                     "insert or ignore into receipts(dispatch,received,amount,reference) values(?,?,?,?)",
-                    (d["id"], f["day"], amount, ref),
+                    (d["id"], received, amount, ref),
                 ).rowcount:
                     raise ValueError("이미 등록한 입금번호입니다.")
             elif action == "입금 취소":
@@ -375,6 +541,8 @@ def install(app, read, options, schema, save, insert):
                     f'{pid} / {payment["reference"]} / {payment["amount"]}원',
                 )
             elif action == "취소" and not d["payments"]:
+                if sales(rows, pid) > sum(x["net"] for x in docs if x != d):
+                    raise ValueError("연결된 매출을 먼저 정정하세요.")
                 g.db.execute("update dispatch set void=1 where id=?", (d["id"],))
             else:
                 raise ValueError("진행 상태를 확인하세요.")
@@ -383,14 +551,21 @@ def install(app, read, options, schema, save, insert):
         except ValueError as exc:
             g.db.rollback()
             flash(str(exc), "error")
-        return redirect(url_for("portal", pid=pid))
+        return redirect(url_for("portal", pid=pid, doc=d["id"] if d else None))
 
     @app.get("/paper/<int:pid>/<kind>")
     def paper(pid, kind):
         if not g.ledger:
             abort(403)
         project(pid)
-        doc = balances([pid]).get(pid)
+        docs = shipments([pid])
+        doc = (
+            next(
+                (d for d in docs if d["id"] == request.args.get("doc", type=int)), None
+            )
+            if "doc" in request.args
+            else (docs[0] if docs else None)
+        )
         if (
             not doc
             or kind not in ("납품서", "청구서")
@@ -411,11 +586,33 @@ def install(app, read, options, schema, save, insert):
                 ["합계", doc["gross"]],
             ],
         )
+        suffix = str(doc["id"])
+        if kind == "청구서":
+            bill = next(
+                (
+                    b
+                    for b in doc["bills"]
+                    if b["id"]
+                    == request.args.get("bill", doc["bills"][0]["id"], type=int)
+                ),
+                None,
+            )
+            if not bill:
+                abort(404)
+            suffix += "-" + str(bill["id"])
+            b = workbook(
+                ["ITNB 청구서", doc["customer"], doc["project"], suffix],
+                [
+                    ["납품번호", doc["id"]],
+                    ["납품 총액 (부가세 포함)", doc["gross"]],
+                    ["이번 청구액 (부가세 포함)", bill["amount"]],
+                ],
+            )
         b.active.title = kind
         if kind == "청구서":
-            b.active.append(["청구일", doc["billed"], "입금 기한", doc["due"]])
+            b.active.append(["청구일", bill["billed"], "입금 기한", bill["due"]])
         record(kind + " 출력", pid)
-        return xlsx(b, f"ITNB-{kind}-{doc['id']}")
+        return xlsx(b, f"ITNB-{kind}-{suffix}")
 
     @app.post("/practice")
     def practice():

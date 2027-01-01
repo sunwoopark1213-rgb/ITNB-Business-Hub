@@ -9,7 +9,13 @@ from openpyxl import Workbook, load_workbook
 from docx import Document
 
 with tempfile.TemporaryDirectory() as folder:
-    os.environ.update(HUB_DEMO="0", HUB_HOME=folder, HUB_NAS="")
+    os.environ.update(
+        HUB_DATABASE_URL="",
+        HUB_BACKUP_DIR="",
+        HUB_DEMO="0",
+        HUB_HOME=folder,
+        HUB_NAS="",
+    )
     import app, operations, forms
 
     app.app.testing = True

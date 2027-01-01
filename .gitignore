@@ -23,3 +23,8 @@
 !/workflow.py
 !/workflow.html
 !/test_workflow.py
+
+!/storage.py
+!/test_server.py
+!/itnb.service
+!/SERVER.md

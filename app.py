@@ -1,3 +1,4 @@
+import storage, subprocess
 import workflow
 import operations as ops
 import time
@@ -48,7 +49,7 @@ if public_host:
         SESSION_COOKIE_PATH="/",
     )
 archive = Archive(None if demo else os.getenv("HUB_NAS"))
-dbfile = home / ("demo.db" if demo else "hub.db")
+dbfile = home / ("demo.db" if demo else "server.pg" if storage.dsn else "hub.db")
 roles = ["관리자", "대표이사", "영업", "직원"]
 positions = (
     "프로 매니저 주임 대리 과장 차장 부장 이사 상무 전무 부사장 사장 대표이사".split()
@@ -121,21 +122,27 @@ schema = {
 
 
 def connect():
-    db = sqlite3.connect(dbfile, timeout=10)
+    if storage.dsn:
+        return storage.connect()
+    db = sqlite3.connect(dbfile, timeout=4)
     db.row_factory = sqlite3.Row
     return db
 
 
 def insert(db, k, d):
     return db.execute(
-        "insert into records(kind,payload) values(?,?)",
+        "insert into records(kind,payload) values(?,?) returning id",
         (k, json.dumps(d, ensure_ascii=False)),
-    ).lastrowid
+    ).fetchone()[0]
 
 
 def init():
-    if dbfile.exists() and dbfile.stat().st_size:
-        ops.backup(dbfile, True)
+    if not storage.dsn and dbfile.exists() and dbfile.stat().st_size:
+        try:
+            ops.backup(dbfile, True)
+        except OSError:
+            app.logger.exception("Startup backup failure")
+            ops.last_failure = str(date.today())
     with connect() as db:
         db.executescript(
             """create table if not exists users(login text primary key,name text,pos text,role text,pw text,active integer default 1);
@@ -213,6 +220,22 @@ def init():
     archive.start()
 
 
+@app.get("/healthz")
+def health():
+    g.db.execute("select 1 from users limit 1").fetchone()
+    return ("degraded", 503) if ops.last_failure else ("ok", 200)
+
+
+@app.errorhandler(sqlite3.OperationalError)
+def unavailable(error):
+    app.logger.exception("DB unavailable")
+    return (
+        '<meta charset="utf-8"><h2>저장소가 응답하지 않습니다.</h2><p>뒤로 돌아가 처리 내역을 먼저 확인하세요. 저장되지 않았다면 잠시 후 다시 시도하세요.</p>',
+        503,
+        {"Retry-After": "5"},
+    )
+
+
 @app.before_request
 def before():
     if public_host and (
@@ -224,8 +247,21 @@ def before():
     ) != request.host_url.rstrip("/"):
         abort(403)
     g.db = connect()
+    if request.path == "/healthz" and request.method in ("GET", "HEAD"):
+        return
     if request.method == "POST" and not request.path.startswith("/read/"):
-        g.db.execute("begin immediate")
+        for attempt in range(2):
+            try:
+                g.db.execute("begin immediate")
+                break
+            except sqlite3.OperationalError as exc:
+                g.db.rollback()
+                if attempt or not (
+                    "locked" in str(exc)
+                    or getattr(exc.__cause__, "sqlstate", None) == "55P03"
+                ):
+                    raise
+                time.sleep(0.1)
     g.me = g.db.execute(
         "select * from users where active=1 and login=?", (session.get("user"),)
     ).fetchone()
@@ -262,6 +298,12 @@ def close(error):
 
 @app.after_request
 def headers(r):
+    if (
+        request.headers.get("X-Hub-Form") == "1"
+        and r.status_code == 302
+        and r.location.startswith("/")
+    ):
+        r = app.json.response(dict(next=r.location))
     r.headers.update(
         {
             "X-Content-Type-Options": "nosniff",
@@ -364,9 +406,26 @@ def parse(kind):
         abort(422)
 
 
-def data():
+def data(kind=None, home_only=False):
     rows = {k: [] for k in schema}
-    for r in g.db.execute("select * from records where deleted=0 order by id desc"):
+    sql = "select * from records where deleted=0"
+    if home_only:
+        sql += " and kind not in ('거래처','매입 단가')"
+        field = (
+            "payload::json->>'구분'"
+            if storage.dsn
+            else "json_extract(payload,'$.구분')"
+        )
+        customer = g.db.execute(
+            "select payload from records where deleted=0 and kind='거래처' and "
+            + field
+            + "='고객사' limit 1"
+        ).fetchone()
+        if customer:
+            rows["거래처"].append(json.loads(customer[0]))
+    if kind:
+        sql += " and kind=?"
+    for r in g.db.execute(sql + " order by id desc", (kind,) if kind else ()):
         rows[r["kind"]].append(
             dict(json.loads(r["payload"]), id=r["id"], version=r["version"])
         )
@@ -451,6 +510,12 @@ def save(k, rows, fields=None):
         raise ValueError("견적 연동 전표의 유형은 바꿀 수 없습니다.")
     if rid and not old:
         abort(403)
+    if k == "견적" and workflow.frozen(d["사업"]):
+        raise ValueError(
+            "납품 확정된 견적입니다. 변경은 사업을 복제하거나 납품을 취소한 뒤 진행하세요."
+        )
+    if k == "거래 원장" and d["유형"] == "매출":
+        workflow.limit_sales(rows, d["사업"], d["단가"] * d["수량"], rid)
     if k == "견적" and d["수량"] * max(d["매입가"], d["판매가"]) >= 10**15:
         raise ValueError("Excel 금액 범위를 초과했습니다.")
     if old and k == "프로젝트":
@@ -532,7 +597,7 @@ def save(k, rows, fields=None):
     }.get(k)
     if unique and any(
         x["id"] != rid and all(x[a].casefold() == d[a].casefold() for a in unique)
-        for x in data()[k]
+        for x in (rows[k] if g.admin else data(k)[k])
     ):
         raise ValueError("이미 등록된 내역입니다.")
     if rid:
@@ -554,7 +619,13 @@ def portal():
     page = request.args.get("page", "홈")
     if page not in g.menu or page == "자료 검색":
         abort(403)
-    rows = visible(data())
+    rows = visible(
+        data(
+            home_only=page == "홈"
+            and not request.args.get("pid")
+            and request.method == "GET"
+        )
+    )
     opts = options(rows)
     pid = request.args.get("pid", type=int)
     if pid and pid not in opts["project"]:
@@ -589,6 +660,10 @@ def portal():
                     for x in rows[page]
                 ):
                     raise ValueError("연결된 이력은 제외할 수 없습니다.")
+                if page == "견적" and any(
+                    x["id"] == rid and workflow.frozen(x["사업"]) for x in rows[page]
+                ):
+                    raise ValueError("납품된 견적은 삭제할 수 없습니다.")
                 if not any(x["id"] == rid for x in rows[page]):
                     abort(403)
                 if not g.db.execute(
@@ -623,8 +698,11 @@ def portal():
             due.append((days, x))
     due.sort(key=lambda pair: pair[0])
     totals = []
+    grouped = {}
+    for x in rows["견적"]:
+        grouped.setdefault(x["사업"], []).append(x)
     for p in rows["프로젝트"]:
-        items = [x for x in rows["견적"] if x["사업"] == p["id"]]
+        items = grouped.get(p["id"], [])
         sale, cost = [
             sum(x[key] * x["수량"] for x in items) for key in ("판매가", "매입가")
         ]
@@ -650,6 +728,12 @@ def portal():
         listing.sort(key=lambda x: bool(x.get("교체완료")))
     if page == "매입 단가":
         listing.sort(key=lambda x: (x["모델·규격"].casefold(), x["매입가"]))
+    size = request.args.get("size", 50, type=int)
+    if size not in (20, 50, 100):
+        size = 50
+    pages = max(1, (len(listing) + size - 1) // size)
+    number = min(pages, max(1, request.args.get("n", 1, type=int)))
+    listing = listing[(number - 1) * size : number * size]
     matches = []
     status = ""
     if page == "NAS 검색":
@@ -663,11 +747,15 @@ def portal():
     return render_template(
         "portal.html",
         shared=bool(public_host),
-        **panel_data(rows, page, pid),
+        backup_failed=ops.last_failure,
+        **panel_data(rows, page, pid, listing),
         **workflow.context(rows, opts, page, pid),
         page=page,
         rows=rows,
         listing=listing,
+        number=number,
+        pages=pages,
+        size=size,
         opts=opts,
         fields=schema.get(page, {}),
         today=today,
@@ -782,6 +870,37 @@ def permissions():
     return redirect("/?page=계정")
 
 
+RESTORABLE = ("장비", "계약", "매입 단가", "영업 기회", "견적")
+
+
+@app.post("/recover/<int:rid>")
+def recover(rid):
+    if not g.admin:
+        abort(403)
+    r = g.db.execute(
+        "select * from records where id=? and deleted=1", (rid,)
+    ).fetchone()
+    if not r or r["kind"] not in RESTORABLE:
+        abort(404)
+    try:
+        payload = json.loads(r["payload"])
+        if "이전번호" in payload or payload.get("교체완료"):
+            raise ValueError("연결 이력은 관리자 검토가 필요합니다.")
+        # Revalidate against current options, unique fields and shipment locks.
+        g.db.execute("update records set deleted=0 where id=?", (rid,))
+        fields = {key: str(value) for key, value in payload.items()}
+        fields.update(id=str(rid), version=request.form["version"])
+        save(r["kind"], data(), fields)
+        ops.history(g.db, g.me["login"], rid, "복구")
+        ops.log(g.db, g.me["login"], r["kind"] + " 복구", rid)
+        g.db.commit()
+        flash("제외한 기록을 복구했습니다.")
+    except ValueError as exc:
+        g.db.rollback()
+        flash(str(exc), "error")
+    return redirect("/?page=운영 관리")
+
+
 @app.post("/backup")
 def backup():
     if not g.admin:
@@ -792,12 +911,12 @@ def backup():
         ops.log(g.db, g.me["login"], "수동 백업", result.name)
         g.db.commit()
         flash("백업 완료 · " + result.name)
-    except (OSError, sqlite3.Error, ValueError):
+    except (OSError, sqlite3.Error, ValueError, subprocess.SubprocessError):
         flash("저장 공간과 백업 경로를 확인하세요.", "error")
     return redirect("/?page=운영 관리")
 
 
-def panel_data(rows, page, pid):
+def panel_data(rows, page, pid, listing):
     month = request.args.get("month", "")
     total, actual, monthly = ops.finance(rows, month, pid)
     extra = dict(
@@ -816,18 +935,35 @@ def panel_data(rows, page, pid):
     if page == "운영 관리":
         folder = home / (dbfile.stem + "-backups")
         extra.update(
+            removed=[
+                dict(
+                    r,
+                    label=" · ".join(str(v) for v in json.loads(r["payload"]).values()),
+                )
+                for r in g.db.execute(
+                    "select * from records where deleted=1 and kind in (?,?,?,?,?) order by id desc limit 50",
+                    RESTORABLE,
+                )
+            ],
             events=g.db.execute(
                 "select * from audit order by id desc limit 200"
             ).fetchall(),
-            backups=sorted([p.name for p in folder.glob("*.db")], reverse=True),
+            engine="PostgreSQL" if storage.dsn else "SQLite",
+            backup_error=ops.last_failure,
+            backups=sorted(
+                [p.name for p in folder.glob("*.dump" if storage.dsn else "*.db")],
+                reverse=True,
+            ),
             folder=folder,
         )
     if page in schema and page != "계정":
-        allowed = {r["id"] for r in rows[page]}
+        allowed = {r["id"] for r in listing}
         history = {}
         for r in g.db.execute(
-            "select * from revisions where rid in (select id from records where kind=?) order by id desc",
-            (page,),
+            "select * from revisions where rid in ("
+            + (",".join("?" for _ in allowed) or "null")
+            + ") order by id desc",
+            tuple(allowed),
         ):
             if r["rid"] in allowed:
                 history.setdefault(r["rid"], []).append(
@@ -860,6 +996,10 @@ def post_items(pid):
             f'{x["id"]}.{x["version"]}' for x in items
         ):
             raise ValueError("견적이 변경됐습니다. 최신 값을 확인하세요.")
+        if side == "매출":
+            workflow.limit_sales(
+                rows, pid, sum(x["판매가"] * x["수량"] for x in items), 0, items
+            )
         for x in items:
             rid = insert(
                 g.db,

@@ -16,6 +16,7 @@
 <main><header><span>{{'● 체험 모드' if demo else '● 사내 서버' if shared else '● 로컬 전용'}}　/　{{today}}</span>
 <form method="post" action="/logout"><a href="/password">비밀번호</a>　{{g.me.name}} · {{g.me.role}}　<button class="quiet">로그아웃</button></form></header>
 {{messages()}}
+{% if g.admin and backup_failed %}<div role="alert" class="error">자동 백업 실패 · 운영 관리와 백업 경로를 확인하세요.</div>{% endif %}
 {% if page=='홈' and not project %}
 <section class="hero"><small>ITNB　 /　 WORKSPACE　 /　 {{today.strftime('%Y.%m')}}</small><h1>{{g.me.name}}님, 오늘의 업무입니다.</h1>
 <p>90일 이내 만료되거나 갱신 확인이 필요한 계약이 {{due|length}}건 있어요.</p>
@@ -74,6 +75,7 @@
 <div class="tools"><button type="button" class="quiet" id="cancel">취소</button><button>저장</button></div></form></dialog>
 {% else %}{% for path,body in matches %}<section><strong>{{path}}</strong><p>{{body}}</p></section>{% else %}<p>검색 결과가 없습니다.</p>{% endfor %}{% endif %}
 {% endif %}
+{% if pages>1 or listing|length>=20 %}<section class="tools">{% if number>1 %}<a href="{{url_for('portal',**dict(request.args,n=number-1))}}">← 이전</a>{% endif %} {{number}} / {{pages}} {% if number<pages %}<a href="{{url_for('portal',**dict(request.args,n=number+1))}}">다음 →</a>{% endif %}{% for s in [20,50,100] %}<a href="{{url_for('portal',**dict(request.args,n=1,size=s))}}">{{s}}개씩</a>{% endfor %}</section>{% endif %}
 {% if page=='견적' %}{% include 'panels.html' %}{% endif %}
 <dialog id="guide">{% if demo and g.sales and g.ledger %}<form id="quick" action="/practice" method="post"><button>서버 2대 납품 실습 시작 →</button></form>{% endif %}<small>ITNB GUIDE</small><h2></h2><p></p><div class="tools"><button id="stop" class="quiet">닫기</button><button id="prev" class="quiet">이전</button><button id="next">사용법 둘러보기</button></div></dialog>
 <script src="/portal.js" data-user="{{g.me.login}}" data-home="{{'yes' if page=='홈' and not pid else 'no'}}"></script></main>{% endif %}</html>

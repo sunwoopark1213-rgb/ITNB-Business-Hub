@@ -41,12 +41,14 @@ with tempfile.TemporaryDirectory() as tmp:
         step("02")
         assert "2,200,000원" in t.inner_text("#settle")
         t.click('button[value="납품"]')
+        t.wait_for_selector('button[value="청구"]')
         step("03")
         with t.expect_download() as download:
             t.click("text=납품서 다운로드")
         with download.value.path().open("rb") as f:
             assert load_workbook(f).active["B6"].value == 2200000
         t.click('button[value="청구"]')
+        t.wait_for_selector("[name=amount]")
         step("04")
         t.fill("[name=amount]", "1000000")
         t.click('button[value="입금"]')
@@ -68,7 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
         t.fill("[name=date]", "2029-01-01")
         t.check("[name=items]")
         t.click("text=새 사업 생성")
-        t.wait_for_selector("text=전체 납품 등록")
+        t.wait_for_selector("text=입력 수량 납품 등록")
         assert "2,200,000원" in t.inner_text("#settle")
         t.click("nav a:text-is('거래처')")
         t.click("summary:has-text('Excel')")
